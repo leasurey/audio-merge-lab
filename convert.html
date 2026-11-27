@@ -3,10 +3,83 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F2F2F7">
 <meta name="description" content="音频格式转换指引：AMR、SILK（微信语音）、WMA、APE 等浏览器无法解码的格式，如何转成 MP3 / WAV。">
 <title>格式转换 · 录音合并器</title>
+<script>
+/* theme-init.js — 主题初始化（在样式表解析前执行，避免白闪 / 黑闪）
+ *
+ * 三种偏好：auto（跟随系统，默认）/ light / dark，保存在 localStorage。
+ * 解析结果写到 <html data-theme="light|dark">，CSS 只认这个属性，
+ * 因此"跟随系统"和"强制主题"走同一条渲染路径，不需要两套样式。
+ *
+ * 必须保持 ES5：它要在旧内核里先于一切脚本跑起来；
+ * 任何异常都不能抛出，否则会拖住后续的 boot-guard 与页面渲染。
+ */
+(function () {
+  'use strict';
+
+  var KEY = 'aml-theme';
+  var META_LIGHT = '#F2F2F7';
+  var META_DARK = '#000000';
+
+  function readPref() {
+    try {
+      var v = window.localStorage.getItem(KEY);
+      return (v === 'light' || v === 'dark') ? v : 'auto';
+    } catch (e) {
+      return 'auto'; // 隐私模式 / 禁用存储：退回跟随系统
+    }
+  }
+
+  function systemDark() {
+    try {
+      return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function resolve(pref) {
+    if (pref === 'light' || pref === 'dark') return pref;
+    return systemDark() ? 'dark' : 'light';
+  }
+
+  /** 应用偏好：写 data-theme + 同步浏览器地址栏颜色 */
+  function apply(pref) {
+    var p = pref || readPref();
+    var mode = resolve(p);
+    var root = document.documentElement;
+    root.setAttribute('data-theme', mode);
+    root.setAttribute('data-theme-pref', p);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', mode === 'dark' ? META_DARK : META_LIGHT);
+    return mode;
+  }
+
+  window.__AML_THEME__ = {
+    KEY: KEY,
+    readPref: readPref,
+    resolve: resolve,
+    apply: apply
+  };
+
+  apply(readPref());
+
+  /* 跟随系统时，系统切换要实时跟上；强制模式下忽略 */
+  try {
+    var mq = window.matchMedia('(prefers-color-scheme: dark)');
+    var onChange = function () {
+      if (readPref() === 'auto') apply('auto');
+    };
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+  } catch (e) {
+    /* 老内核没有 matchMedia 事件：保持初始解析结果 */
+  }
+})();
+
+</script>
 <style>
 /* 文档页共用样式 —— 使用指南 / 格式转换 / 兼容性自检
  *
@@ -20,7 +93,7 @@
 :root {
   color-scheme: light;
 
-  --r-card: 14px;
+  --r-card: 12px;
   --r-control: 10px;
   --r-pill: 999px;
 
@@ -32,16 +105,16 @@
   --sp-6: 24px;
   --sp-8: 32px;
 
-  /* 语义色 · Light */
-  --bg: #f2f2f7;
-  --card: #ffffff;
-  --fill: rgba(120, 120, 128, 0.12);
-  --separator: rgba(60, 60, 67, 0.12);
+  /* 语义色 · Light（与主页同一套 iOS 语义色） */
+  --bg: #F2F2F7;
+  --card: #FFFFFF;
+  --fill: #F2F2F7;
+  --separator: #C6C6C8;
   --label: #000000;
-  --label-2: rgba(60, 60, 67, 0.72);
-  --label-3: rgba(60, 60, 67, 0.60);
-  --tint: #007aff;
-  --ok: #1a7f3c;
+  --label-2: #6C6C70;
+  --label-3: #8E8E93;
+  --tint: #007AFF;
+  --ok: #1F7A33;
   --ok-bg: rgba(52, 199, 89, 0.12);
   --warn: #8a4300;
   --warn-bg: rgba(255, 149, 0, 0.14);
@@ -54,24 +127,23 @@
   --mono: "SF Mono", ui-monospace, Menlo, Consolas, "Courier New", monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --bg: #000000;
-    --card: #1c1c1e;
-    --fill: rgba(118, 118, 128, 0.24);
-    --separator: rgba(84, 84, 88, 0.60);
-    --label: #ffffff;
-    --label-2: rgba(235, 235, 245, 0.70);
-    --label-3: rgba(235, 235, 245, 0.55);
-    --tint: #0a84ff;
-    --ok: #30d158;
-    --ok-bg: rgba(48, 209, 88, 0.16);
-    --warn: #ff9f0a;
-    --warn-bg: rgba(255, 159, 10, 0.16);
-    --danger: #ff453a;
-    --danger-bg: rgba(255, 69, 58, 0.16);
-  }
+/* 深色：与主页同一机制，由 <head> 里的 theme-init 在样式表之前写入 data-theme */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --card: #1C1C1E;
+  --fill: #2C2C2E;
+  --separator: #38383A;
+  --label: #FFFFFF;
+  --label-2: #96969B;
+  --label-3: #636366;
+  --tint: #0A84FF;
+  --ok: #30D158;
+  --ok-bg: rgba(48, 209, 88, 0.16);
+  --warn: #FFB340;
+  --warn-bg: rgba(255, 179, 64, 0.16);
+  --danger: #FF453A;
+  --danger-bg: rgba(255, 69, 58, 0.16);
 }
 
 html, body {
@@ -174,7 +246,7 @@ code, kbd {
 .hint {
   font-size: 13px;
   line-height: 1.6;
-  color: var(--label-3);
+  color: var(--label-2);
   margin: var(--sp-2) 0 0;
 }
 
@@ -206,7 +278,7 @@ tr:last-child td { border-bottom: 0; }
 th {
   font-size: 13px;
   font-weight: 600;
-  color: var(--label-3);
+  color: var(--label-2);
   padding-bottom: var(--sp-2);
 }
 
@@ -371,7 +443,7 @@ td b, td strong { color: var(--label); font-weight: 600; }
   margin-top: 2px;
   font-size: 13px;
   line-height: 1.5;
-  color: var(--label-3);
+  color: var(--label-2);
 }
 
 pre, .report {
@@ -436,125 +508,81 @@ input[type="file"] {
 </style>
 <script>
 /**
- * browser-hint.js — 微信 / QQ 内置浏览器引导（纯 ES5，请勿使用 ES6+ 语法）
+ * browser-hint.js — Android 微信 / QQ 内置浏览器强提示（纯 ES5，请勿使用 ES6+ 语法）
  *
- * 为什么需要：微信、企业微信与 QQ 的聊天窗口内打开网页时，用的是应用自带的
- * WebView。它会限制文件选取、录音与本地解码，部分安卓机型内核版本也很旧。
- * 网页无法从这类 WebView 里可靠地唤起系统浏览器（iOS 完全不允许，安卓的
- * intent 链接会被拦截），因此只做「说明原因 + 给出可操作步骤 + 复制链接」，
- * 不劫持页面、不阻断使用。
+ * 为什么需要：微信、QQ 的聊天窗口内打开网页时用的是应用自带的 WebView，
+ * 文件选取、录音与本地解码都可能受限。网页无法从这类 WebView 里可靠地唤起
+ * 系统浏览器（安卓的 intent 链接会被拦截），因此只做「说明限制 + 给出步骤 +
+ * 复制链接」，不尝试调用外部浏览器，也不假装已经成功跳转。
+ *
+ * 触发范围（V0.8.2 起收窄）：
+ *   仅在 Android 且 UA 命中微信 / 企业微信 / QQ 内置 WebView 时展示遮罩式提示。
+ *   Android Chrome、Android Edge、其他安卓浏览器、iOS、桌面端都不触发。
+ *   UA 识别本身有局限（可被篡改、新版本可能改标识），只作为启发式判断。
+ *
+ * 与兼容性自检的分工：本文件只回答「是不是微信/QQ 内置浏览器」，
+ * 不判断内核是否满足运行条件——那由 compat.html 的自检模块负责，两者互不替代。
  *
  * 设计约束：
  *  - 与 boot-guard.js 一样必须是纯 ES5：越旧的内核越需要看到这条提示。
  *  - 由 tools/build.js 内联进四个页面，因此不能含会提前闭合标签的序列；
- *    样式也由本文件运行时注入，四个页面共用一份，不必各维护一套。
- *  - 样式使用页面已定义的语义变量（styles.css / doc.css）并提供字面值兜底，
- *    明暗两套都可读；不支持 var() 的旧内核仍能读到第一层字面值。
- *  - 非模态横幅，占文档流顶部，不遮挡内容；关闭状态记在 sessionStorage，
- *    本次会话不再打扰，重新打开链接仍会提示。
+ *    样式由本文件运行时注入，四个页面共用一份。
+ *  - 配色走页面语义变量并提供字面值兜底；深色用 :root[data-theme="dark"]，
+ *    不用 prefers-color-scheme——否则「强制浅色」会被系统深色覆盖。
+ *  - 只在主页面挂载；指南 / 转换 / 自检页是阅读型页面，不弹遮罩。
+ *  - 「仍然继续」不写任何存储：刷新或重新进入会重新检测并再次提示。
  *
- * 预览：在任意浏览器加 ?amlhint=1 可强制显示，便于核对排版。
+ * 预览：在任意浏览器加 ?amlhint=1 可强制显示，便于核对浅色 / 深色排版。
  */
 (function () {
   'use strict';
 
-  var STORE_KEY = 'amlBrowserHintDismissed';
   var ua = navigator.userAgent || '';
   var search = window.location.search || '';
-
   var force = /(?:^|[?&])amlhint=1(?:&|$)/.test(search);
 
-  // 微信（含 Windows/Mac 客户端）、企业微信、QQ 聊天窗口内置 WebView。
-  var inWeChat = /MicroMessenger/i.test(ua);
-  var inWeCom = /wxwork/i.test(ua);
-  var inQQ = /(?:^|\s)QQ\/[0-9.]+/i.test(ua) || /V1_AND_SQ_|V1_IPH_SQ_/i.test(ua);
-  // QQ 浏览器、MQQBrowser 是独立浏览器，不在提示范围内。
-  if (/MQQBrowser|QQBrowser/i.test(ua)) inQQ = false;
+  /* ---------------- 环境识别 ---------------- */
+  var isAndroid = /Android/i.test(ua);
+  // 微信与企业管理微信（wxwork）共用 MicroMessenger 标识
+  var inWeChat = /MicroMessenger|wxwork/i.test(ua);
+  // QQ 内置 WebView 会同时带 V1_AND_SQ_ / QQ 版本号 与 MQQBrowser；
+  // 独立的 QQ 浏览器只有 MQQBrowser（或 QQBrowser/），没有 QQ 应用标识。
+  // 注意不能用 /QQBrowser/ 排除——它是 MQQBrowser 的子串，会把 QQ 内置也排掉。
+  var qqAppToken = /(?:^|\s)QQ\/[0-9.]+/i.test(ua) ||
+    /V1_AND_SQ_|V1_IPH_SQ_/i.test(ua);
+  var qqStandalone = /(?:^|[^A-Za-z])QQBrowser\//i.test(ua);
+  var inQQ = qqAppToken && !qqStandalone;
 
-  if (!force && !(inWeChat || inWeCom || inQQ)) return;
+  var shouldWarn = force || (isAndroid && (inWeChat || inQQ));
+  if (!shouldWarn) return;
 
-  var dismissed = false;
-  if (!force) {
-    try {
-      dismissed = window.sessionStorage && window.sessionStorage.getItem(STORE_KEY) === '1';
-    } catch (e) { /* 隐私模式或 WebView 禁用存储时忽略 */ }
-  }
-  if (dismissed) return;
+  var appName = inWeChat ? '微信' : (inQQ ? 'QQ' : '应用');
 
-  var mobile = /Android|iPhone|iPad|iPod|Windows Phone|Mobile/i.test(ua);
+  /* ---------------- 本次页面内是否已确认 ---------------- */
+  // 刻意不用 sessionStorage：需求是「刷新或重新进入后重新检测」。
+  // 放在闭包里，刷新即失效，同一页面内不再重复弹出。
+  var continued = false;
+  var root = null;
 
-  var lines = [
-    '当前页面在微信或 QQ 的内置浏览器中打开。文件选取、录音与音频解码可能受限制，部分功能无法使用。',
-    mobile
-      ? '请使用手机自带浏览器打开本页：点按右上角菜单，选取「在浏览器中打开」，或复制本页链接后粘贴到地址栏。也可使用 Microsoft Edge 或 Google Chrome，如需安装请前往手机自带应用商店下载。'
-      : '请使用系统浏览器打开本页：点按右上角菜单，选取「在浏览器中打开」，或复制本页链接后粘贴到地址栏。也可使用 Microsoft Edge 或 Google Chrome，如需安装请前往官方渠道下载。'
-  ];
-
+  /* ---------------- 工具 ---------------- */
   function node(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
-    if (text !== null && text !== undefined) n.appendChild(document.createTextNode(text));
+    if (text !== null && text !== undefined) {
+      n.appendChild(document.createTextNode(text));
+    }
     return n;
   }
 
-  function injectStyle() {
-    var head = document.getElementsByTagName('head')[0];
-    if (!head) return;
-    var css = [
-      '.aml-hint{box-sizing:border-box;width:100%;padding:12px 16px 8px;',
-      'background:#ffffff;background:var(--card,#ffffff);',
-      'color:#000000;color:var(--label,#000000);',
-      'border-bottom:1px solid rgba(60,60,67,.12);',
-      'border-bottom:1px solid var(--separator,rgba(60,60,67,.12));',
-      'font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",Arial,sans-serif;',
-      'font-family:var(--font,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",Arial,sans-serif);}',
-      '.aml-hint *{box-sizing:border-box;}',
-      '.aml-hint-inner{max-width:688px;margin:0 auto;}',
-      '.aml-hint-title{font-size:16px;font-weight:600;line-height:1.4;margin:0 0 6px;}',
-      '.aml-hint p{margin:0 0 6px;font-size:14px;line-height:1.55;',
-      'color:rgba(60,60,67,.72);color:var(--label-2,rgba(60,60,67,.72));}',
-      '.aml-hint-actions{margin-top:6px;}',
-      '.aml-hint-btn{display:inline-block;min-height:44px;line-height:44px;',
-      'padding:0 16px;margin:0 8px 8px 0;border:0;',
-      'border-radius:10px;border-radius:var(--r-control,10px);',
-      'background:rgba(120,120,128,.12);background:var(--fill,rgba(120,120,128,.12));',
-      'color:#007aff;color:var(--tint,#007aff);',
-      'font-family:inherit;font-size:15px;font-weight:600;',
-      'text-align:center;cursor:pointer;-webkit-appearance:none;}',
-      '.aml-hint-btn:active{opacity:.65;}',
-      '.aml-hint-btn-quiet{color:rgba(60,60,67,.72);color:var(--label-2,rgba(60,60,67,.72));}',
-      '.aml-hint-url{display:block;width:100%;margin:0 0 8px;padding:9px 10px;',
-      'border:1px solid rgba(60,60,67,.12);border:1px solid var(--separator,rgba(60,60,67,.12));',
-      'border-radius:8px;background:#f2f2f7;background:var(--bg,#f2f2f7);',
-      'color:#000000;color:var(--label,#000000);font-family:inherit;font-size:13px;line-height:1.4;}',
-      '@media (prefers-color-scheme: dark){',
-      '.aml-hint{background:#1c1c1e;background:var(--card,#1c1c1e);',
-      'color:#ffffff;color:var(--label,#ffffff);',
-      'border-bottom-color:rgba(84,84,88,.60);',
-      'border-bottom-color:var(--separator,rgba(84,84,88,.60));}',
-      '.aml-hint p,.aml-hint-btn-quiet{',
-      'color:rgba(235,235,245,.70);color:var(--label-2,rgba(235,235,245,.70));}',
-      '.aml-hint-btn{background:rgba(118,118,128,.24);',
-      'background:var(--fill,rgba(118,118,128,.24));',
-      'color:#0a84ff;color:var(--tint,#0a84ff);}',
-      '.aml-hint-url{background:#000000;background:var(--bg,#000000);',
-      'color:#ffffff;color:var(--label,#ffffff);',
-      'border-color:rgba(84,84,88,.60);',
-      'border-color:var(--separator,rgba(84,84,88,.60));}}',
-      '@media (max-width:400px){.aml-hint{padding:10px 12px 6px;}',
-      '.aml-hint p{font-size:13px;}',
-      '.aml-hint-btn{font-size:14px;padding:0 12px;}}'
-    ].join('');
-    var style = document.createElement('style');
-    if (style.styleSheet) {
-      style.styleSheet.cssText = css;
-    } else {
-      style.appendChild(document.createTextNode(css));
-    }
-    head.appendChild(style);
+  function mainPage() {
+    // 主页面标志：应用入口存在。路径兜底覆盖 body 尚未解析到该节点的时机，
+    // 也让部署在任意子路径下的站点同样能命中。
+    if (document.getElementById('fileInput')) return true;
+    var p = window.location.pathname || '';
+    return /\/$/.test(p) || /\/index\.html?$/i.test(p);
   }
 
-  /** 复制的链接要去掉预览参数，避免用户在系统浏览器里又看到同一条提示 */
+  /** 复制的链接去掉预览参数，避免用户在系统浏览器里又看到同一条提示 */
   function pageUrl() {
     var parts = window.location.href.split('#')[0].split('?');
     if (parts.length < 2) return parts[0];
@@ -566,7 +594,7 @@ input[type="file"] {
     return kept.length ? parts[0] + '?' + kept.join('&') : parts[0];
   }
 
-  /** execCommand 兜底：微信内置浏览器里 Clipboard API 常不可用 */
+  /** execCommand 兜底：微信 / QQ 的 WebView 里 Clipboard API 常不可用 */
   function legacyCopy(text) {
     var ta = document.createElement('textarea');
     ta.value = text;
@@ -578,7 +606,7 @@ input[type="file"] {
     document.body.appendChild(ta);
     var ok = false;
     try {
-      // iOS 需要可编辑元素才能选中；只读取值不会产生输入
+      // iOS 需要可编辑元素才能选中；这里只写值再选中，不产生输入
       ta.contentEditable = 'true';
       ta.readOnly = false;
       ta.focus();
@@ -590,70 +618,226 @@ input[type="file"] {
     return !!ok;
   }
 
-  function showUrl(actions, url) {
-    if (document.getElementById('amlHintUrl')) return;
-    var input = document.createElement('input');
-    input.id = 'amlHintUrl';
-    input.className = 'aml-hint-url';
-    input.type = 'text';
-    input.setAttribute('readonly', 'readonly');
-    input.value = url;
-    actions.insertBefore(input, actions.firstChild);
-    try { input.focus(); input.select(); } catch (e) { /* 忽略 */ }
+  /* ---------------- 样式 ---------------- */
+  function injectStyle() {
+    var head = document.getElementsByTagName('head')[0];
+    if (!head) return;
+    var css = [
+      /* 遮罩：不做全屏红色，只用一层压暗，焦点留在中间那张卡片上 */
+      '.aml-gate{position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483000;',
+      'display:-webkit-box;display:-webkit-flex;display:flex;',
+      '-webkit-box-align:center;-webkit-align-items:center;align-items:center;',
+      '-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;',
+      'padding:20px 16px;',
+      'background:rgba(0,0,0,.42);',
+      '-webkit-overflow-scrolling:touch;overflow-y:auto;',
+      'font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",Arial,sans-serif;',
+      '-webkit-text-size-adjust:100%;}',
+      '.aml-gate *{box-sizing:border-box;}',
+      '.aml-gate-card{width:100%;max-width:420px;max-height:92vh;overflow-y:auto;',
+      'padding:24px 20px 20px;',
+      'background:#ffffff;background:var(--card,#ffffff);',
+      'color:#000000;color:var(--label,#000000);',
+      'border-radius:16px;border-radius:var(--r-card,16px);',
+      'box-shadow:0 20px 60px rgba(0,0,0,.28);}',
+      '.aml-gate-head{display:-webkit-box;display:-webkit-flex;display:flex;',
+      '-webkit-box-align:center;-webkit-align-items:center;align-items:center;',
+      'margin:0 0 14px;}',
+      /* 小面积警告标识：琥珀色底 + 深琥珀字，不铺满 */
+      '.aml-gate-badge{width:28px;height:28px;flex:0 0 28px;margin-right:10px;',
+      'border-radius:8px;background:rgba(255,149,0,.14);',
+      'background:var(--warn-bg,rgba(255,149,0,.14));',
+      'color:#B25000;color:var(--warn,#B25000);',
+      'font-size:17px;font-weight:700;line-height:28px;text-align:center;}',
+      '.aml-gate-title{margin:0;font-size:18px;font-weight:600;line-height:1.35;',
+      'color:#000000;color:var(--label,#000000);}',
+      '.aml-gate-lead{margin:0 0 6px;font-size:15px;line-height:1.55;',
+      'color:#000000;color:var(--label,#000000);}',
+      '.aml-gate-text{margin:0 0 14px;font-size:14px;line-height:1.55;',
+      'color:#6C6C70;color:var(--label-2,#6C6C70);}',
+      '.aml-gate-steps-head{margin:0 0 6px;font-size:13px;font-weight:600;',
+      'letter-spacing:.02em;color:#6C6C70;color:var(--label-2,#6C6C70);}',
+      '.aml-gate-steps{margin:0 0 12px;padding:0 0 0 20px;font-size:14px;line-height:1.7;',
+      'color:#000000;color:var(--label,#000000);}',
+      '.aml-gate-note{margin:0 0 4px;font-size:12.5px;line-height:1.5;',
+      'color:#6C6C70;color:var(--label-2,#6C6C70);}',
+      '.aml-gate-feedback{margin:10px 0 0;font-size:13px;line-height:1.5;',
+      'color:#0062CC;color:var(--act-ink,#0062CC);}',
+      '.aml-gate-url{display:block;width:100%;margin:10px 0 0;padding:10px;',
+      'border:1px solid rgba(60,60,67,.18);',
+      'border:1px solid var(--separator,rgba(60,60,67,.18));',
+      'border-radius:8px;background:#F2F2F7;background:var(--fill,#F2F2F7);',
+      'color:#000000;color:var(--label,#000000);',
+      'font-family:inherit;font-size:13px;line-height:1.4;}',
+      '.aml-gate-actions{margin:16px 0 0;}',
+      '.aml-gate-btn{display:block;width:100%;min-height:50px;margin:0 0 10px;',
+      'padding:12px 16px;border:0;border-radius:12px;border-radius:var(--r-control,12px);',
+      'font-family:inherit;font-size:16px;font-weight:600;line-height:1.3;',
+      'text-align:center;cursor:pointer;-webkit-appearance:none;',
+      '-webkit-tap-highlight-color:transparent;}',
+      '.aml-gate-btn:active{opacity:.82;}',
+      /* 白字落在 iOS 蓝上只有 4.02:1；按 WCAG 大字号（19px 粗体）判定，阈值 3:1。
+         与主界面大按钮的 19px/700 保持一致，不额外改品牌色。 */
+      '.aml-gate-primary{background:#007AFF;background:var(--btn-fill,#007AFF);',
+      'color:#ffffff;color:var(--on-btn,#ffffff);font-size:19px;font-weight:700;}',
+      '.aml-gate-primary:focus{outline:none;}',
+      '.aml-gate-quiet{background:#F2F2F7;background:var(--fill,#F2F2F7);',
+      'color:#000000;color:var(--label,#000000);font-size:16px;font-weight:500;',
+      'margin-bottom:0;}',
+      /* 深色：跟随 data-theme，保证「强制浅色」时不会被系统深色覆盖 */
+      ':root[data-theme="dark"] .aml-gate-card{',
+      'background:#1C1C1E;background:var(--card,#1C1C1E);',
+      'color:#FFFFFF;color:var(--label,#FFFFFF);}',
+      ':root[data-theme="dark"] .aml-gate-title,',
+      ':root[data-theme="dark"] .aml-gate-lead{color:#FFFFFF;color:var(--label,#FFFFFF);}',
+      ':root[data-theme="dark"] .aml-gate-text,',
+      ':root[data-theme="dark"] .aml-gate-steps-head,',
+      ':root[data-theme="dark"] .aml-gate-note{color:#96969B;color:var(--label-2,#96969B);}',
+      ':root[data-theme="dark"] .aml-gate-steps{color:#FFFFFF;color:var(--label,#FFFFFF);}',
+      ':root[data-theme="dark"] .aml-gate-badge{',
+      'background:rgba(255,179,64,.16);background:var(--warn-bg,rgba(255,179,64,.16));',
+      'color:#FFB340;color:var(--warn,#FFB340);}',
+      ':root[data-theme="dark"] .aml-gate-feedback{',
+      'color:#4DA3FF;color:var(--act-ink,#4DA3FF);}',
+      ':root[data-theme="dark"] .aml-gate-url{background:#2C2C2E;',
+      'background:var(--fill,#2C2C2E);color:#FFFFFF;color:var(--label,#FFFFFF);',
+      'border-color:#38383A;border-color:var(--separator,#38383A);}',
+      ':root[data-theme="dark"] .aml-gate-primary{',
+      'background:#0A84FF;background:var(--btn-fill,#0A84FF);}',
+      ':root[data-theme="dark"] .aml-gate-quiet{background:#2C2C2E;',
+      'background:var(--fill,#2C2C2E);color:#FFFFFF;color:var(--label,#FFFFFF);}',
+      /* 滚动锁：遮罩期间背景不跟着滑动 */
+      'html.aml-gate-open,html.aml-gate-open body{overflow:hidden;}',
+      '@media (max-width:360px){.aml-gate{padding:12px;}',
+      '.aml-gate-card{padding:20px 16px 16px;}',
+      '.aml-gate-title{font-size:17px;}',
+      '.aml-gate-btn{min-height:48px;font-size:15px;}}'
+    ].join('');
+    var style = document.createElement('style');
+    if (style.styleSheet) {
+      style.styleSheet.cssText = css;
+    } else {
+      style.appendChild(document.createTextNode(css));
+    }
+    head.appendChild(style);
   }
 
-  function copy(btn, actions) {
-    var url = pageUrl();
-    var done = function (ok) {
-      btn.textContent = ok ? '已复制链接' : '请长按上方地址复制';
-      if (!ok) showUrl(actions, url);
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      var p = null;
-      try { p = navigator.clipboard.writeText(url); } catch (e) { p = null; }
-      if (p && p.then) {
-        p.then(function () { done(true); }, function () { done(legacyCopy(url)); });
-        return;
+  /* ---------------- 交互 ---------------- */
+  function closeGate() {
+    continued = true;
+    if (root && root.parentNode) root.parentNode.removeChild(root);
+    root = null;
+    var de = document.documentElement;
+    de.className = de.className.replace(/\s*aml-gate-open\b/, '');
+  }
+
+  function showUrl(card, actions, feedback, url) {
+    if (card.querySelector('.aml-gate-url')) return;
+    var input = document.createElement('input');
+    input.className = 'aml-gate-url';
+    input.type = 'text';
+    input.readOnly = true;
+    input.value = url;
+    input.setAttribute('aria-label', '页面地址，长按可手动复制');
+    card.insertBefore(input, actions);
+    // 自动选中，多数 WebView 里长按即可「复制」
+    try { input.focus(); input.select(); } catch (e) { /* 忽略 */ }
+    feedback.textContent = '未能自动复制，请长按上面的地址手动复制。';
+  }
+
+  function bindCopy(btn, card, actions, feedback) {
+    btn.onclick = function () {
+      var url = pageUrl();
+      var fail = function () {
+        btn.textContent = '再试一次';
+        showUrl(card, actions, feedback, url);
+      };
+      var success = function () {
+        btn.textContent = '已复制链接';
+        feedback.textContent = '链接已复制，请粘贴到 Edge 或 Chrome 的地址栏打开。';
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        var p = null;
+        try { p = navigator.clipboard.writeText(url); } catch (e) { p = null; }
+        if (p && p.then) {
+          p.then(success, function () {
+            if (legacyCopy(url)) success(); else fail();
+          });
+          return;
+        }
       }
-    }
-    done(legacyCopy(url));
+      if (legacyCopy(url)) success(); else fail();
+    };
   }
 
   function build() {
-    var box = node('div', 'aml-hint');
-    box.id = 'amlBrowserHint';
-    box.setAttribute('role', 'status');
-    var inner = node('div', 'aml-hint-inner');
-    inner.appendChild(node('div', 'aml-hint-title', '请在浏览器中打开'));
-    for (var i = 0; i < lines.length; i++) inner.appendChild(node('p', '', lines[i]));
-    var actions = node('div', 'aml-hint-actions');
+    var gate = node('div', 'aml-gate');
+    gate.id = 'amlBrowserHint';
+    gate.setAttribute('role', 'dialog');
+    gate.setAttribute('aria-modal', 'true');
+    gate.setAttribute('aria-labelledby', 'amlGateTitle');
 
-    var copyBtn = node('button', 'aml-hint-btn', '复制页面链接');
+    var card = node('div', 'aml-gate-card');
+    var head = node('div', 'aml-gate-head');
+    // 视觉上是警告标识，语义由标题承担，读屏不重复念符号
+    var badge = node('span', 'aml-gate-badge', '!');
+    badge.setAttribute('aria-hidden', 'true');
+    head.appendChild(badge);
+    var title = node('h2', 'aml-gate-title', '建议更换浏览器打开');
+    title.id = 'amlGateTitle';
+    head.appendChild(title);
+    card.appendChild(head);
+
+    card.appendChild(node('p', 'aml-gate-lead',
+      '当前浏览器可能无法正常支持部分音频处理功能。'));
+    card.appendChild(node('p', 'aml-gate-text',
+      '建议使用 Microsoft Edge 或 Google Chrome 打开本页面，以获得更好的兼容性。'));
+
+    card.appendChild(node('p', 'aml-gate-steps-head', '操作步骤'));
+    var steps = document.createElement('ol');
+    steps.className = 'aml-gate-steps';
+    steps.appendChild(node('li', '', '点击' + appName + '右上角菜单。'));
+    steps.appendChild(node('li', '', '选择「在浏览器中打开」。'));
+    steps.appendChild(node('li', '', '选择 Edge 或 Chrome。'));
+    card.appendChild(steps);
+
+    card.appendChild(node('p', 'aml-gate-note',
+      '更换浏览器可改善兼容性；能否使用全部功能仍取决于设备与系统版本。'));
+
+    var feedback = node('p', 'aml-gate-feedback', '');
+    feedback.setAttribute('role', 'status');
+    feedback.setAttribute('aria-live', 'polite');
+    card.appendChild(feedback);
+
+    var actions = node('div', 'aml-gate-actions');
+    var copyBtn = node('button', 'aml-gate-btn aml-gate-primary', '复制页面链接');
     copyBtn.type = 'button';
-    copyBtn.onclick = function () { copy(copyBtn, actions); };
+    bindCopy(copyBtn, card, actions, feedback);
     actions.appendChild(copyBtn);
 
-    var closeBtn = node('button', 'aml-hint-btn aml-hint-btn-quiet', '仍在此页使用');
-    closeBtn.type = 'button';
-    closeBtn.onclick = function () {
-      if (!force) {
-        try { window.sessionStorage.setItem(STORE_KEY, '1'); } catch (e) { /* 忽略 */ }
-      }
-      if (box.parentNode) box.parentNode.removeChild(box);
-    };
-    actions.appendChild(closeBtn);
+    // 真实可点击：不设 disabled，用户确认后进入主界面
+    var continueBtn = node('button', 'aml-gate-btn aml-gate-quiet', '我知道风险，仍然继续');
+    continueBtn.type = 'button';
+    continueBtn.onclick = closeGate;
+    actions.appendChild(continueBtn);
 
-    inner.appendChild(actions);
-    box.appendChild(inner);
-    return box;
+    card.appendChild(actions);
+    gate.appendChild(card);
+    return { gate: gate, copyBtn: copyBtn };
   }
 
   function mount() {
+    if (continued || root) return;
     if (!document.body) { setTimeout(mount, 30); return; }
-    if (document.getElementById('amlBrowserHint')) return;
+    if (!force && !mainPage()) return;   // 子页面不弹
     injectStyle();
-    document.body.insertBefore(build(), document.body.firstChild);
+    var built = build();
+    root = built.gate;
+    document.documentElement.className += ' aml-gate-open';
+    document.body.insertBefore(root, document.body.firstChild);
+    try { built.copyBtn.focus(); } catch (e) { /* 忽略 */ }
   }
+
   mount();
 })();
 
