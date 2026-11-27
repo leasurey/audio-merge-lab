@@ -10,27 +10,28 @@
 | 项目 | 状态 |
 | --- | --- |
 | 工作区/分支 | `D:\workbuddyhuacunwenjianjjia\音频合成（新）`，分支 `main` |
-| 已提交 HEAD | `b31b1ea` = V0.8.2，已推送 `origin/main` |
-| 线上 Pages | `057c445`（gh-pages 分支），V0.8.2 |
-| 线上 WorkBuddy | https://audio-merge-lab.app.workbuddy.host/?sharecode=D4YMBOSNDJ ，V0.8.2 |
-| GitHub Pages | https://leasurey.github.io/audio-merge-lab/ ，V0.8.2 |
-| **工作区改动** | **V0.8.3「导入提速」+ 复审修补**，7 个文件，+440/−61，未提交、未部署 |
-| 本地版本 | `APP_VERSION = 0.8.3`、`package.json version = 0.8.3`（已改，随未提交改动） |
+| 已提交 HEAD | `ae1f70d` = V0.8.3（含复审修补），已推送 `origin/main` |
+| 线上 Pages | `971324e`（gh-pages 分支），V0.8.3，已验证 `sw.js` 缓存名 |
+| 线上 WorkBuddy | https://audio-merge-lab.app.workbuddy.host/?sharecode=D4YMBOSNDJ ，**仍是 V0.8.2**（本会话无部署工具，见第六节） |
+| GitHub Pages | https://leasurey.github.io/audio-merge-lab/ ，V0.8.3（已核验 `APP_VERSION` 与 `CACHE`） |
+| **工作区改动** | 无（V0.8.3 已提交并发布到 GitHub） |
+| 本地版本 | `APP_VERSION = 0.8.3`、`package.json version = 0.8.3` |
 | 测试基线 | `npm test` 全过：核心 87 / MP3 12 / UI 56（含 test/serve.test.js） |
 
-**一句话结论**：代码已到 V0.8.3 且测试通过、复审完成并修补 5 处缺陷，但只有 V0.8.2 在 GitHub 与两个线上入口；V0.8.3 尚未提交、未推送、未部署。
+**一句话结论**：V0.8.3（导入提速＋复审修补）已提交、推送并上 GitHub Pages；WorkBuddy 那个入口仍是 V0.8.2，需在具备 WorkBuddy 部署通道的环境里补发，sharecode 不变。
 
-### 未提交改动清单
+### V0.8.3 提交内容（`ae1f70d`，8 文件 +656/−61）
 
 | 文件 | 改动 |
 | --- | --- |
-| `src/app.js` | +199/−46：两路并发解码、WAV 头时长、渲染合并、WASM 锁、MP4 时长下限保护；复审修补（渲染队列撤销、AAC 按 ASC 分键、校正时长公式、释放后采样率、复制上限） |
-| `src/audio-core.js` | +66/−1：新增 `wavDurationSec()` 并导出；复审加头自洽检查 |
-| `test/core.test.js` | +68：7 项 `wavDurationSec` 测试（含 2 项头自洽） |
-| `test/ui.test.js` | +55：1 项并发/渲染契约 + 1 项复审契约 |
-| `CHANGELOG.md` | +78：V0.8.3 条目含「复审修补」小节 |
-| `README.md` | +3/−1：版本号与导入说明 |
-| `package.json` | +1/−1：版本 0.8.3 |
+| `src/app.js` | 两路并发解码、WAV 头时长、渲染合并、WASM 锁、MP4 时长下限保护；复审修补（渲染队列撤销、AAC 按 ASC 分键、校正时长公式、释放后采样率、复制上限） |
+| `src/audio-core.js` | 新增 `wavDurationSec()` 并导出；复审加头自洽检查 |
+| `test/core.test.js` | 7 项 `wavDurationSec` 测试（含 2 项头自洽） |
+| `test/ui.test.js` | 并发/渲染契约 + 复审契约 |
+| `CHANGELOG.md` | V0.8.3 条目含「复审修补」小节 |
+| `README.md` | 版本行、导入与复审后的行为说明 |
+| `package.json` | 版本 0.8.3 |
+| `docs/HANDOFF.md` | 本文件首次入库 |
 
 ---
 
@@ -138,10 +139,13 @@ tools/github-push.js     API 推送白名单（含 docs/palette 截图清单）
 
 ## 六、验证与发布流程
 
-> **⛔ 发布禁令（用户 2026-11-28 明确指令）：不得上传 GitHub。**
-> 包含但不限于：`git push`（main / gh-pages）、`tools/github-push.js`、创建或更新仓库与 Release。
-> 代码改动只留在本地工作区；下一次会话接手时同样生效，除非用户再次明确撤销。
-> 下方「发布」流程仅作历史记录保留，**执行前必须先获得用户当次的明确许可**。
+> **📌 V0.8.3 发布记录（2026-11-28）**
+> 已执行：`git commit` → `git push origin main`（`ae1f70d`）→ gh-pages 用临时 worktree 同步
+> `dist/`（保留 `.nojekyll`）→ `971324e` → 推送。已核验 `raw.githubusercontent.com` 的
+> `APP_VERSION = '0.8.3'` 与 Pages 的 `CACHE = 'audio-merge-lab-v0.8.3'`。
+> **未执行：WorkBuddy 重新部署**——该动作依赖 `workbuddy_sites_deploy`（WorkBuddy 客户端侧通道），
+> 本会话无此工具，URL 与 sharecode 不变，部署后同一链接即生效。补发步骤见下方第 3 条。
+> 用户此前一度要求「不上传 GitHub」，随后明确改为发布，已按后者执行；今后仍遵循「外部发布需当次明确指令」。
 
 ### 测试
 ```bash
@@ -153,18 +157,19 @@ npm run verify    # 再加 python test/verify_wav.py 校验 WAV 输出
 已覆盖过的场景：重复×10→30 段、随机排序、剪切/复制/删除、合成 WAV、主题三态与刷新保持、UA 矩阵、复制链接成功/失败降级、解码中删除、损坏 MP3、m4a 并发、连续 6 次合成结果保留。
 **注意**：以上均为 UA 模拟，非真机；真机测试仍未做。
 
-### 发布（已冻结，见上方禁令；原文仅作记录）
+### 发布（需用户当次明确指令）
 1. 提交 + push `main`（`git add -A && git commit && git push origin main`）
-2. gh-pages：`git worktree add --detach /tmp/aml-ghp origin/gh-pages` → 清空旧产物 → `cp -r dist/.` → commit → push → 删除 worktree
-3. WorkBuddy：`workbuddy_sites_deploy`，directory=`dist`，action=deploy，domainPrefix=`audio-merge-lab`，`userAskedToPublish=true`（sharecode 不变）
-4. 用 WebFetch 核对两处 `sw.js` 的 `CACHE_NAME` 是否含新版本号
+2. gh-pages：`git worktree add --detach <临时目录> origin/gh-pages` → 除 `.git` 与 `.nojekyll` 外清空 → `cp -r dist/* .` → commit → `git push origin HEAD:gh-pages` → `git worktree remove` → `git branch -f gh-pages origin/gh-pages`
+3. WorkBuddy：在含部署通道的环境执行 `workbuddy_sites_deploy`，directory=`dist`，action=deploy，domainPrefix=`audio-merge-lab`，`userAskedToPublish=true`（sharecode 不变）
+4. 核验：`raw.githubusercontent.com/<owner>/<repo>/main/src/audio-core.js` 的 `APP_VERSION`、Pages 的 `sw.js` 缓存名；Pages 构建有数十秒延迟，带 `?t=<时间戳>` 复查
 
 ---
 
 ## 七、待办清单
 
 - [x] **全面代码审查**：三分支审完，修 5 处（详见第二节与 CHANGELOG）。
-- [ ] ~~V0.8.3 提交、push main、同步 gh-pages~~ → **禁止上传 GitHub**（用户指令）；本地是否提交待定。
+- [x] V0.8.3 提交、push main、同步 gh-pages（`ae1f70d` / `971324e`）。
+- [ ] **WorkBuddy 重新部署**（唯一未完成的发布步骤；需 `workbuddy_sites_deploy`，URL 与 sharecode 不变）。
 - [ ] 复审契约补齐：多 ASC 的 m4a 混导端到端（需非分片 m4a 素材）与 `.aac` 裸流导入。
 - [ ] 真机测试：Android 微信/QQ 实际 WebView 的剪贴板权限、菜单文案、遮罩滚动、键盘弹出、刘海安全区；iOS/低端安卓的导入速度与内存峰值。
 - [ ] 单个长 AAC（如 40 分钟 m4a）解码仍在主线程，若要提速需搬进 Worker（结构性改动，未做）。
