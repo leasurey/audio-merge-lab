@@ -69,11 +69,11 @@ test('关键交互结构契约（label[for] / 格式按钮 / 结果区）', () =
     .forEach((id) => assert.ok(html.includes('id="' + id + '"'), '缺少 #' + id));
 });
 
-test('结果区「下载到设备」与「分享」是独立按钮，Android 不误入原生分享', () => {
-  assert.match(html, /id="btnDownload"[^>]*>下载到设备<\/button>/,
-    '下载应有独立按钮，不能只靠一个"分享 / 下载"混合按钮');
+test('结果区「保存到设备」与「分享」是独立按钮，Android 不误入原生分享', () => {
+  assert.match(html, /id="btnDownload"[^>]*>保存到设备<\/button>/,
+    '保存应有独立的大按钮，不能只靠一个混合按钮');
   assert.ok(!/id="btnShare"[^>]*>[^<]*下载/.test(html),
-    '分享按钮文案不应再含"下载"，避免与下载按钮语义混淆');
+    '分享按钮文案不应含"下载"，避免与保存按钮语义混淆');
   // Android 上 navigator.share 被显式排除，避免系统面板把 audio/* 当歌曲弹播放器
   assert.match(app, /navigator\.share\s*&&\s*!isAndroidDevice\(\)/,
     '系统分享必须在 Android 上跳过');
@@ -96,15 +96,15 @@ test('下载链接不得用 target=_blank（Android 会新开标签页播放而�
 });
 
 /* ---------- 2. 深浅色与布局（含用户反馈的码率下拉同色问题） ---------- */
-test('CSS 提供 light / dark 两套 color-scheme', () => {
+test('CSS 提供 light / dark 两套 color-scheme（data-theme 机制）', () => {
   assert.match(css, /:root\s*\{[^}]*color-scheme:\s*light/s, '浅色模式需声明 color-scheme: light');
-  assert.match(css, /prefers-color-scheme:\s*dark[\s\S]*?:root\s*\{[^}]*color-scheme:\s*dark/s,
-    '深色模式需声明 color-scheme: dark，否则 UA 会用浅色画原生 option 列表');
+  assert.match(css, /:root\[data-theme="dark"\]\s*\{[^}]*color-scheme:\s*dark/s,
+    '深色需在 data-theme=dark 下声明 color-scheme: dark，否则 UA 会用浅色画原生 option 列表');
 });
 
-test('select 与 option 使用不透明卡片底色 + 显式文字色（明暗各一套）', () => {
-  assert.match(css, /select\s*\{[^}]*background-color:\s*var\(--card\)/s);
-  assert.match(css, /select option,\s*select optgroup\s*\{[^}]*background-color:\s*var\(--card\)[^}]*color:\s*var\(--label\)/s,
+test('select 与 option 使用不透明背景 + 显式文字色（明暗各一套）', () => {
+  assert.match(css, /select\s*\{[^}]*background-color:\s*var\(--fill\)/s);
+  assert.match(css, /select option,\s*select optgroup\s*\{[^}]*background-color:\s*var\(--bg\)[^}]*color:\s*var\(--label\)/s,
     'option 必须显式配色，否则深色下白字会落在 UA 绘制的浅底上');
   assert.strictEqual((css.match(/--select-chevron:/g) || []).length, 2,
     '明暗两套下拉箭头都要定义');
@@ -336,58 +336,85 @@ test('mp4/mov 内置优先解码：AAC 解封装 → 切片 → 回退平台（V
   assert.ok(app.includes('var fb = preFb'), '降级链应复用已解好的结果，避免重复解码');
 });
 
-/* ---------- 5. 微信 / QQ 内置浏览器引导（V0.5.4 待发布） ---------- */
-test('四个页面都接入引导脚本，构建产物内联后无残留', () => {
+/* ---------- 5. Android 微信 / QQ 内置浏览器强提示（V0.8.2） ---------- */
+test('四个页面都接入提示脚本，构建产物内联后无残留', () => {
   ['index.template.html', 'guide.html', 'convert.html', 'compat.html'].forEach((p) => {
     assert.strictEqual(read(p).split('/*HINT*/').length - 1, 1, p + ' 应恰好一个提示占位符');
   });
   ['dist/index.html', 'dist/guide.html', 'dist/convert.html', 'dist/compat.html'].forEach((p) => {
     const out = read(p);
-    assert.ok(out.includes('amlBrowserHint'), p + ' 未内联引导脚本');
+    assert.ok(out.includes('amlBrowserHint'), p + ' 未内联提示脚本');
     assert.ok(!out.includes('/*HINT*/'), p + ' 残留占位符');
   });
   assert.ok(read('tools/build.js').includes("'src/browser-hint.js'"), '构建链需内联该脚本');
 });
 
-test('引导脚本保持 ES5，且不含会提前闭合标签的序列', () => {
+test('提示脚本保持 ES5，且不含会提前闭合标签的序列', () => {
   [/=>/, /\bconst\s/, /\blet\s/, /`/].forEach((bad) => {
-    assert.ok(!bad.test(hint), '引导脚本不能含 ES6+ 语法 ' + bad);
+    assert.ok(!bad.test(hint), '提示脚本不能含 ES6+ 语法 ' + bad);
   });
   ['</script', '</style', '<script'].forEach((s) => {
     assert.ok(!hint.toLowerCase().includes(s), '内联脚本不能含 ' + s);
   });
 });
 
-test('UA 判定覆盖微信 / 企业微信 / QQ 内置，排除独立 QQ 浏览器', () => {
-  ['MicroMessenger', 'wxwork', 'V1_AND_SQ_', 'QQ\\/', 'MQQBrowser|QQBrowser',
-    'if (/MQQBrowser|QQBrowser/i.test(ua)) inQQ = false'].forEach((s) => {
-    assert.ok(hint.includes(s), '缺少检测规则 ' + s);
-  });
+test('只在 Android + 微信/QQ 内置环境触发，Chrome / Edge 不受影响', () => {
+  assert.ok(hint.includes('var isAndroid = /Android/i.test(ua);'), '必须先判定 Android');
+  assert.ok(hint.includes('var shouldWarn = force || (isAndroid && (inWeChat || inQQ));'),
+    '触发条件必须是 Android 且命中微信/QQ，不能只凭 Android UA');
+  assert.ok(hint.includes('MicroMessenger|wxwork'), '缺少微信/企业微信标识');
+  assert.ok(hint.includes('V1_AND_SQ_|V1_IPH_SQ_'), '缺少 QQ 应用标识');
+  assert.ok(hint.includes('qqStandalone') && hint.includes('!qqStandalone'),
+    '必须排除独立的 QQ 浏览器，同时不能误伤 MQQBrowser 的 QQ 内置');
+  assert.ok(!/Chrome\//.test(hint) && !/EdgA\//.test(hint),
+    '不应把 Chrome / Edge 也纳入命中规则');
+  assert.ok(hint.includes('if (!force && !mainPage()) return'), '子页面不应弹遮罩');
 });
 
-test('提示说明原因与操作步骤，位于文档流且不阻断使用', () => {
-  ['请在浏览器中打开', '在浏览器中打开', '文件选取、录音与音频解码',
-    '复制页面链接', '仍在此页使用', '手机自带浏览器', '手机自带应用商店',
-    'Microsoft Edge', 'Google Chrome', '官方渠道'].forEach((s) => {
+test('强提示界面：警告标识 + 品牌蓝主操作 + 可点继续', () => {
+  [
+    '当前浏览器可能无法正常支持部分音频处理功能。',
+    '建议使用 Microsoft Edge 或 Google Chrome 打开本页面，以获得更好的兼容性。',
+    '点击', '右上角菜单。', '选择「在浏览器中打开」。', '选择 Edge 或 Chrome。',
+    '更换浏览器可改善兼容性；能否使用全部功能仍取决于设备与系统版本。',
+    '复制页面链接', '我知道风险，仍然继续', '建议更换浏览器打开'
+  ].forEach((s) => {
     assert.ok(hint.includes(s), '缺少文案 ' + s);
   });
-  assert.ok(hint.includes("document.body.insertBefore(build(), document.body.firstChild)"),
-    '横幅应插在文档流顶部，不做全屏遮罩');
-  assert.ok(hint.includes("role', 'status"), '提示用状态语义，不打断读屏');
+  assert.ok(hint.includes("'aml-gate-badge'"), '缺少小面积警告标识');
+  assert.ok(hint.includes("setAttribute('role', 'dialog')") && hint.includes("'aria-modal', 'true'"),
+    '强提示应为对话框语义');
+  assert.ok(hint.includes("continueBtn.onclick = closeGate"), '继续按钮必须真实可点');
+  assert.ok(!hint.includes('disabled = true') && !hint.includes('.disabled'),
+    '继续按钮不得伪装成禁用状态');
 });
 
-test('复制有降级通道，关闭按会话记忆，预览参数不进复制的链接', () => {
-  ['navigator.clipboard', 'legacyCopy', 'execCommand(', 'showUrl',
-    'sessionStorage', 'amlhint=1', 'pageUrl', '/^amlhint=1$/'].forEach((s) => {
+test('继续后本次页面不再弹，刷新重新检测（不写任何存储）', () => {
+  assert.ok(hint.includes('var continued = false;'));
+  assert.ok(hint.includes('continued = true;'));
+  assert.ok(!hint.includes('sessionStorage.setItem') && !hint.includes('localStorage.setItem'),
+    '不能用存储记住继续，否则刷新不会再提示');
+  assert.ok(hint.includes('html.aml-gate-open'), '遮罩期间需锁背景滚动');
+});
+
+test('复制链接有降级通道，预览参数不进复制内容', () => {
+  ['navigator.clipboard', 'legacyCopy', 'execCommand(', 'showUrl', 'pageUrl',
+    'amlhint=1', '再试一次', '长按上面的地址手动复制'].forEach((s) => {
     assert.ok(hint.includes(s), '缺少 ' + s);
   });
+  assert.ok(hint.includes('^amlhint=1$'), '复制的 URL 必须剔除预览参数');
+  assert.ok(!hint.includes('window.open('), '不得尝试强制打开外部浏览器');
 });
 
-test('横幅样式共用语义变量，明暗两套兜底与 44px 点击区', () => {
-  assert.ok(hint.includes('var(--card,#ffffff)') && hint.includes('var(--card,#1c1c1e)'));
-  assert.ok(hint.includes('prefers-color-scheme: dark'));
-  assert.ok(hint.includes('min-height:44px'));
-  assert.ok(hint.includes('var(--font,'), '字体沿用页面字体栈');
+test('明暗两套跟随 data-theme，按钮点击区不小于 48px', () => {
+  assert.ok(hint.includes(':root[data-theme="dark"] .aml-gate-card'));
+  assert.ok(!hint.includes('@media (prefers-color-scheme') &&
+    !hint.includes('prefers-color-scheme: dark'),
+    '深色必须走 data-theme，否则强制浅色会被系统深色覆盖');
+  assert.ok(hint.includes('min-height:50px'));
+  assert.ok(hint.includes('min-height:48px'), '窄屏兜底仍需 48px 点击区');
+  assert.ok(hint.includes('var(--btn-fill,#007AFF)') && hint.includes('var(--fill,#F2F2F7)'),
+    '主按钮与次级按钮需走语义变量并带字面值兜底');
 });
 
 /* ---------- 8. 全面审查修复的回归契约 ---------- */
@@ -466,6 +493,132 @@ test('结果区有重命名输入框，且文件名过滤非法字符与双扩�
   assert.ok(app.includes("\\.(wav|mp3|m4a|webm|ogg|flac)$"), '未剥离用户输入的扩展名');
   assert.ok(app.includes("$('resultName').value = todayDate();"), '合并完成未复位为当日日期');
   assert.ok(css.includes('.name-row input'), '缺少重命名输入框样式');
+});
+
+/* ---------- 10. 整体复制 / 打乱顺序（V0.6.0） ---------- */
+test('模板提供整体复制 ×5 / ×10 与打乱顺序，且位于列表上方', () => {
+  ['btnDup5', 'btnDup10', 'btnShuffle'].forEach((id) => {
+    assert.ok(html.includes('id="' + id + '"'), '缺少 #' + id);
+  });
+  // 按钮必须在片段列表之上：复制后列表变长，连点不应被推到屏幕外
+  assert.ok(html.indexOf('id="btnDup10"') < html.indexOf('id="segmentList"'),
+    '整体复制按钮应位于列表上方');
+  assert.ok(css.includes('.card-tools'), '缺少工具条样式');
+});
+
+test('整体复制按原顺序重复，副本共享 PCM 且不重复入队解码', () => {
+  const fn = app.slice(app.indexOf('function duplicateAll('), app.indexOf('function shuffleSegments('));
+  assert.ok(/for \(var pass = 0; pass < times; pass\+\+\)/.test(fn),
+    '必须按遍数生成 A B C A B C…，而不是把副本整块堆在末尾');
+  assert.ok(fn.includes('makeSegmentCopy'), '副本应走统一的零拷贝构造函数');
+  assert.ok(fn.includes('MAX_SEGMENTS'), '缺少段数上限，反复 ×10 会拖死标签页');
+  assert.ok(!fn.includes('decodeQueue.push'), '副本不应自带解码队列项（否则 ×10 会解 10 遍）');
+  const mk = app.slice(app.indexOf('function makeSegmentCopy('), app.indexOf('function copySegment('));
+  assert.ok(/pcm:\s*seg\.pcm/.test(mk), '副本必须共享原件 PCM 引用');
+  assert.ok(mk.includes('trimStart'), '副本必须继承剪切范围');
+});
+
+test('打乱顺序保证顺序确实改变，并保持解码失败片段在末尾', () => {
+  const fn = app.slice(app.indexOf('function shuffleSegments('), app.indexOf('function resetTrim('));
+  assert.ok(fn.includes('Math.random'), '未使用随机洗牌');
+  assert.ok(fn.includes('attempt < 6'), '缺少"洗回原序则重试"的兜底');
+  assert.ok(fn.includes('failed'), '解码失败片段应固定排末尾');
+  assert.ok(app.includes("$('btnShuffle').addEventListener('click', shuffleSegments)"),
+    '打乱按钮未绑定');
+  assert.ok(app.includes("$('btnDup5').addEventListener('click', function () { duplicateAll(5); })"),
+    '×5 按钮未绑定');
+  assert.ok(app.includes("$('btnDup10').addEventListener('click', function () { duplicateAll(10); })"),
+    '×10 按钮未绑定');
+});
+
+test('合并中锁定整体复制与打乱，避免输出顺序与界面不一致', () => {
+  const busy = app.slice(app.indexOf('function setBusy('), app.indexOf('function decodingCount('));
+  ['btnDup5', 'btnDup10', 'btnShuffle'].forEach((id) => {
+    assert.ok(busy.includes(id), 'setBusy 未禁用 ' + id);
+  });
+});
+
+test('同源副本只解码一次，且内存估算按共享去重', () => {
+  const ensure = app.slice(app.indexOf('async function ensureAllDecoded('),
+    app.indexOf('function estimateMergeBytes('));
+  assert.ok(ensure.includes('pcmByBlob'), '缺少按 blob 去重的解码缓存');
+  assert.ok(ensure.includes('pcmByBlob.get(seg.blob)'), '同源片段未复用已解 PCM');
+  const est = app.slice(app.indexOf('function estimateMergeBytes('), app.indexOf('function streamMerge('));
+  assert.ok(est.includes('countedPcm') && est.includes('countedBlob'),
+    '内存估算未对共享 PCM / 同一源文件去重');
+});
+
+/* ---------- 11. 面向"零基础用户"的界面契约（V0.7.0） ---------- */
+test('首屏给出三步导览，且三张卡片与之对应', () => {
+  assert.ok(html.includes('class="quick-steps"'), '缺少顶部三步导览');
+  const steps = (html.match(/<li><b aria-hidden="true">\d<\/b><span>/g) || []).length;
+  assert.strictEqual(steps, 3, '三步导览应恰好 3 项，实际 ' + steps);
+  assert.strictEqual((html.match(/class="card step-card/g) || []).length, 3, '应有 3 张步骤卡片');
+  ['导入音频', '重复与排序', '输出音频'].forEach((t) => {
+    assert.ok(html.includes(t), '缺少步骤标题：' + t);
+  });
+});
+
+test('每个片段的操作按钮写中文，不靠图标猜', () => {
+  assert.ok(app.includes("'▶ 试听'") && app.includes("'✂ 剪切'"),
+    '试听/剪切按钮必须有中文标签');
+  assert.ok(app.includes("'⧉ 复制'") && app.includes("'✕ 删除'"),
+    '复制/删除按钮必须有中文标签');
+  assert.ok(!app.includes("el('button', 'icon-btn"), '不应再生成纯图标按钮');
+  assert.ok(css.includes('.seg-act'), '缺少行内按钮样式');
+  assert.ok(html.includes('点击片段右侧按钮'), '列表需要有按钮说明');
+});
+
+test('技术选项默认折叠，不挡主流程', () => {
+  assert.match(html, /<details class="adv">/, '高级设置应放在 details 里');
+  assert.ok(!/<details class="adv" open/.test(html), '高级设置不能默认展开');
+  assert.ok(html.indexOf('id="bitrateRow"') > html.indexOf('<details class="adv">'),
+    '位率等选项必须收进高级设置');
+  assert.match(html, /id="btnDownload"[^>]*>保存到设备</, '保存按钮文案应为「保存到设备」');
+});
+
+test('底栏常驻"现在该点什么"，拒绝原因显示在底栏', () => {
+  assert.ok(html.includes('id="coach"'), '缺少底栏引导语元素');
+  assert.ok(html.includes("id=\"coach\">请先导入音频"), 'coach 需要初始文案');
+  assert.ok(app.includes('function updateCoach()'), '缺少引导语计算函数');
+  assert.ok(app.includes('function flashCoach('), '缺少底栏临时提示');
+  assert.ok(app.includes('function refuse(') && app.includes('flashCoach(msg, true)'),
+    '拒绝操作必须同时显示在底栏');
+  assert.ok(app.includes('clearCoachFlash()'), '列表变化后应清掉过期提示');
+  assert.ok(css.includes('.coach-error'), '缺少底栏错误态样式');
+  // 进度百分比同步到底栏：进度条在页面下方，按完按钮常看不到
+  assert.ok(app.includes("'正在合成 · ' + Math.round(p * 100) + '%'"),
+    '合成进度应同步到底栏');
+});
+
+test('术语统一：旧称不得回流（V0.7.0 文案方案）', () => {
+  // 统一用「重复 / 随机排序 / 合成 / 试听 / 保存 / 分享」
+  ['变长', '打乱', '存到手机', '发给别人', '下载到设备', '合并为 MP3'].forEach((w) => {
+    assert.ok(!html.includes(w), 'HTML 仍有旧称：' + w);
+    assert.ok(!app.includes(w), 'app.js 仍有旧称：' + w);
+  });
+  // 关键按钮与新术语必须成对出现
+  ['重复 5 次', '重复 10 次', '随机排序', '合成一个文件', '保存到设备'].forEach((w) => {
+    assert.ok(html.includes(w), 'HTML 缺少新文案：' + w);
+  });
+});
+
+/* ---------- 12. 三态主题（V0.8.0） ---------- */
+test('三态主题：data-theme + 持久化 + 首屏前置脚本', () => {
+  assert.ok(html.includes('id="themeGroup"'), '缺少外观切换控件');
+  ['auto', 'light', 'dark'].forEach((v) => {
+    assert.ok(html.includes('data-theme-opt="' + v + '"'), '缺少外观选项 ' + v);
+  });
+  // 主题脚本必须在样式表之前，否则首屏会先按错误配色渲染一帧
+  assert.ok(html.indexOf('/*THEME*/') < html.indexOf('/*STYLES*/'),
+    '主题脚本必须早于样式表');
+  assert.ok(html.indexOf('/*THEME*/') < html.indexOf('/*GUARD*/'),
+    '主题脚本必须早于 boot-guard');
+  assert.ok(app.includes('function syncThemeButtons('), '缺少外观选中态同步');
+  assert.ok(app.includes("localStorage.setItem('aml-theme'"), '主题偏好必须持久化');
+  assert.ok(css.includes(':root[data-theme="dark"]'), '缺少 data-theme 深色覆盖');
+  assert.ok(!css.includes('@media (prefers-color-scheme: dark)'),
+    '样式表不应再依赖媒体查询判色（强制主题会失效）');
 });
 
 console.log('[ui/build] 全部通过：' + passed + ' 项检查');

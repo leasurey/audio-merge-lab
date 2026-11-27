@@ -12,3 +12,6 @@ __pycache__/
 *.pyc
 # 应用发布工具在工作区根目录生成的内部标记文件
 .wbapp_*.genie
+
+# 根目录临时截图（非文档资产，不入库）
+/screenshot-*.png

@@ -10,7 +10,7 @@
 :root {
   color-scheme: light;
 
-  --r-card: 14px;
+  --r-card: 12px;
   --r-control: 10px;
   --r-pill: 999px;
 
@@ -22,16 +22,16 @@
   --sp-6: 24px;
   --sp-8: 32px;
 
-  /* 语义色 · Light */
-  --bg: #f2f2f7;
-  --card: #ffffff;
-  --fill: rgba(120, 120, 128, 0.12);
-  --separator: rgba(60, 60, 67, 0.12);
+  /* 语义色 · Light（与主页同一套 iOS 语义色） */
+  --bg: #F2F2F7;
+  --card: #FFFFFF;
+  --fill: #F2F2F7;
+  --separator: #C6C6C8;
   --label: #000000;
-  --label-2: rgba(60, 60, 67, 0.72);
-  --label-3: rgba(60, 60, 67, 0.60);
-  --tint: #007aff;
-  --ok: #1a7f3c;
+  --label-2: #6C6C70;
+  --label-3: #8E8E93;
+  --tint: #007AFF;
+  --ok: #1F7A33;
   --ok-bg: rgba(52, 199, 89, 0.12);
   --warn: #8a4300;
   --warn-bg: rgba(255, 149, 0, 0.14);
@@ -44,24 +44,23 @@
   --mono: "SF Mono", ui-monospace, Menlo, Consolas, "Courier New", monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --bg: #000000;
-    --card: #1c1c1e;
-    --fill: rgba(118, 118, 128, 0.24);
-    --separator: rgba(84, 84, 88, 0.60);
-    --label: #ffffff;
-    --label-2: rgba(235, 235, 245, 0.70);
-    --label-3: rgba(235, 235, 245, 0.55);
-    --tint: #0a84ff;
-    --ok: #30d158;
-    --ok-bg: rgba(48, 209, 88, 0.16);
-    --warn: #ff9f0a;
-    --warn-bg: rgba(255, 159, 10, 0.16);
-    --danger: #ff453a;
-    --danger-bg: rgba(255, 69, 58, 0.16);
-  }
+/* 深色：与主页同一机制，由 <head> 里的 theme-init 在样式表之前写入 data-theme */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --card: #1C1C1E;
+  --fill: #2C2C2E;
+  --separator: #38383A;
+  --label: #FFFFFF;
+  --label-2: #96969B;
+  --label-3: #636366;
+  --tint: #0A84FF;
+  --ok: #30D158;
+  --ok-bg: rgba(48, 209, 88, 0.16);
+  --warn: #FFB340;
+  --warn-bg: rgba(255, 179, 64, 0.16);
+  --danger: #FF453A;
+  --danger-bg: rgba(255, 69, 58, 0.16);
 }
 
 html, body {
@@ -164,7 +163,7 @@ code, kbd {
 .hint {
   font-size: 13px;
   line-height: 1.6;
-  color: var(--label-3);
+  color: var(--label-2);
   margin: var(--sp-2) 0 0;
 }
 
@@ -196,7 +195,7 @@ tr:last-child td { border-bottom: 0; }
 th {
   font-size: 13px;
   font-weight: 600;
-  color: var(--label-3);
+  color: var(--label-2);
   padding-bottom: var(--sp-2);
 }
 
@@ -361,7 +360,7 @@ td b, td strong { color: var(--label); font-weight: 600; }
   margin-top: 2px;
   font-size: 13px;
   line-height: 1.5;
-  color: var(--label-3);
+  color: var(--label-2);
 }
 
 pre, .report {

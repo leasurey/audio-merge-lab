@@ -25,7 +25,7 @@
     recordStart: 0,
     seq: 0,
     playingId: null,  // 正在试听的片段 id
-    format: 'mp3',    // 输出格式：wav / mp3 / m4a（默认 MP3：体积小、通用性最好）
+    format: 'wav',    // 输出格式：wav / mp3 / m4a（默认 WAV：无损、合并最快，先保证能听清）
     bitrate: 128,     // MP3 位率（kbps）
     m4aSupported: false,
     m4aRecorder: null,
@@ -473,6 +473,41 @@
     lastProgressLabel = label || '';
     $('progressFill').style.width = Math.round(p * 100) + '%';
     $('progressLabel').textContent = (label ? label + ' · ' : '') + Math.round(p * 100) + '%';
+    /* 进度条在页面靠下，按完"合成"的人往往看不到它；
+       把百分比同步到始终可见的底栏，手上有没有在动一眼就知道。 */
+    var coach = $('coach');
+    if (coach && state.busy && !coachTimer) {
+      coach.textContent = '正在合成 · ' + Math.round(p * 100) + '%';
+    }
+  }
+
+  /* ---------- 底栏临时提示（比页面下方的状态栏更靠近视线） ---------- */
+  var coachTimer = null;
+  /**
+   * 在底栏说一句话，3 秒后自动回到常规引导。
+   * 用途：按钮点下去"什么都没发生"最容易让人以为坏了——所有拒绝/失败原因
+   * 都直接显示在手指旁边，而不是页面底部的 #status。
+   */
+  function flashCoach(msg, isError) {
+    var p = $('coach');
+    if (!p) return;
+    p.textContent = msg;
+    p.classList.toggle('coach-error', !!isError);
+    if (coachTimer) clearTimeout(coachTimer);
+    coachTimer = setTimeout(function () {
+      coachTimer = null;
+      p.classList.remove('coach-error');
+      updateCoach();
+    }, 3200);
+  }
+
+  /** 列表发生实质变化时，清掉上一次的临时提示，避免旧话挡着新状态 */
+  function clearCoachFlash() {
+    if (!coachTimer) return;
+    clearTimeout(coachTimer);
+    coachTimer = null;
+    var p = $('coach');
+    if (p) p.classList.remove('coach-error');
   }
 
   function hideProgress() {
@@ -489,12 +524,19 @@
     $('btnImportAny').classList.toggle('disabled', busy);
     $('fileInputAny').disabled = busy;
     $('btnRecord').disabled = busy;
+    // 合成中禁止整体重复/随机排序：state.segments 已被合成流程按引用捕获，
+    // 此时增删或重排只改变界面顺序，输出仍是开始时的顺序，结果与界面不符。
+    ['btnDup5', 'btnDup10', 'btnShuffle'].forEach(function (id) {
+      var btn = $(id);
+      if (btn) btn.disabled = busy;
+    });
     // 合并中禁止改动输出格式/位率：streamMerge 的头部与编码器按进入时格式
     // 初始化一次，中途切换会崩在 enc=null 或产出头部与数据不符的损坏文件。
     $('bitrateSel').disabled = busy;
     var fmtBtns = document.querySelectorAll('#formatGroup .seg-btn');
     for (var i = 0; i < fmtBtns.length; i++) fmtBtns[i].disabled = busy;
     updateMergeButton();
+    updateCoach(); // 底部那句话随"合并中 / 正在读取"一起变
   }
 
   function decodingCount() {
@@ -506,18 +548,20 @@
     if (state.busy) {
       btn.textContent = '取消';
       btn.disabled = false;
-      btn.classList.remove('primary');
-      btn.classList.add('danger');
+      btn.classList.remove('primary', 'danger');
+      btn.classList.add('cancel');
       return;
     }
-    btn.classList.remove('danger');
+    btn.classList.remove('danger', 'cancel');
     btn.classList.add('primary');
     if (decodingCount() > 0) {
-      btn.textContent = '解码中…';
+      btn.textContent = '正在读取…';
       btn.disabled = true;
       return;
     }
-    btn.textContent = '合并为 ' + (FORMAT_LABELS[state.format] || state.format.toUpperCase());
+    /* 按钮上不写格式：格式在「高级设置」里，默认 WAV。
+       目标用户只需要知道"按一下会合成一个文件"。 */
+    btn.textContent = '合成一个文件';
     btn.disabled = state.segments.length === 0;
   }
 
@@ -658,18 +702,16 @@
     return { start: start, end: end };
   }
 
-  /** 复制片段：共享同一 blob 与 PCM 引用（零拷贝、零重新解码） */
-  function copySegment(id) {
-    if (state.busy) {
-      setStatus('合并进行中：请先取消合并，再复制片段', true);
-      return;
-    }
-    var seg = state.segments.find(function (s) { return s.id === id; });
-    if (!seg) return;
+  /**
+   * 生成一个与原片段共享 blob / 解码 PCM 的副本对象（零拷贝）。
+   * 合并管线只读输入，副本与原件共用同一份 PCM 不会互相干扰；
+   * 原件尚未解码（或已被合并释放）时，副本标记 released，由调用方自行入队解码。
+   */
+  function makeSegmentCopy(seg, name) {
     state.seq++;
-    var copy = {
+    return {
       id: 'seg' + state.seq,
-      name: seg.name + ' 副本',
+      name: name || seg.name,
       source: seg.source,
       blob: seg.blob,
       url: null,
@@ -681,11 +723,22 @@
       decoding: false,
       failed: false,
       warn: seg.warn || null,    // 短音频/内置解码的试听警示必须随副本保留
-      released: !seg.pcm,       // 原片段还没解码完 → 副本入队自己解
+      released: !seg.pcm,
       trimStart: seg.trimStart != null ? seg.trimStart : null,
       trimEnd: seg.trimEnd != null ? seg.trimEnd : null,
       trimOpen: false
     };
+  }
+
+  /** 复制片段：共享同一 blob 与 PCM 引用（零拷贝、零重新解码） */
+  function copySegment(id) {
+    if (state.busy) {
+      refuse('当前正在合成，请先取消合成后再操作');
+      return;
+    }
+    var seg = state.segments.find(function (s) { return s.id === id; });
+    if (!seg) return;
+    var copy = makeSegmentCopy(seg, seg.name + ' 副本');
     state.segments.push(copy);
     if (copy.released) {
       copy.decoding = true;
@@ -693,7 +746,104 @@
     }
     renderList();
     if (copy.released) pumpQueue();
-    setStatus('已复制「' + seg.name + '」（与原片段共享数据，不额外占内存）');
+    setStatus('已复制「' + seg.name + '」');
+  }
+
+  /** 段数硬上限：防止误点 ×10 反复叠加后把标签页拖到卡死（500 段足够 40 分钟级合成） */
+  var MAX_SEGMENTS = 500;
+
+  /**
+   * 整体复制：把当前列表按原顺序重复 times 遍（A B C → A B C A B C …）。
+   * 副本与原件共享 blob / PCM，不额外占用音频数据内存，只增加列表行数与输出时长，
+   * 对应"把几段短录音凑成一段长录音"的实际用途。
+   */
+  function duplicateAll(times) {
+    if (state.busy) {
+      refuse('当前正在合成，请先取消合成后再操作');
+      return;
+    }
+    // 解码失败的片段不参与复制：复制只会把同一次失败再排一遍队
+    var usable = state.segments.filter(function (s) { return !s.failed; });
+    if (usable.length === 0) {
+      refuse('请先导入音频片段');
+      return;
+    }
+    var pending = decodingCount();
+    if (pending > 0) {
+      refuse('有 ' + pending + ' 个片段正在读取，请稍后再试');
+      return;
+    }
+    var target = usable.length * times;
+    if (target > MAX_SEGMENTS) {
+      refuse('已达到 ' + MAX_SEGMENTS + ' 个片段上限。可以先合成现有片段，再重新导入合成后的文件');
+      return;
+    }
+
+    stopSegPlayback();
+    var failed = state.segments.filter(function (s) { return s.failed; });
+    var next = [];
+    for (var pass = 0; pass < times; pass++) {
+      for (var i = 0; i < usable.length; i++) {
+        if (pass === 0) {
+          next.push(usable[i]);          // 第一遍沿用原对象，保证 id / 试听状态不变
+          continue;
+        }
+        var copy = makeSegmentCopy(usable[i]);
+        // 不把副本塞进解码队列：它们与原件共用同一个 blob，合并前由
+        // ensureAllDecoded 按 blob 去重、只解一次，避免 ×10 后同一文件被解 10 遍。
+        next.push(copy);
+      }
+    }
+    // 读取失败的片段原样留在末尾，不改变它们之间原有的先后
+    for (var f = 0; f < failed.length; f++) next.push(failed[f]);
+
+    state.segments = next;
+    renderList();
+    setStatus('已重复 ' + times + ' 次：' + usable.length + ' 段 → 共 ' +
+      state.segments.length + ' 段，合计 ' + fmtTime(totalDuration()));
+  }
+
+  /**
+   * 随机排序：Fisher–Yates 洗牌，并保证结果与排序前不同（否则用户以为按钮失效）。
+   * 解码失败的片段固定排在末尾，与「整体复制」保持一致。
+   */
+  function shuffleSegments() {
+    if (state.busy) {
+      refuse('当前正在合成，请先取消合成后再操作');
+      return;
+    }
+    var usable = state.segments.filter(function (s) { return !s.failed; });
+    if (usable.length < 2) {
+      refuse('至少需要 2 个片段才能随机排序');
+      return;
+    }
+    var failed = state.segments.filter(function (s) { return s.failed; });
+    var ids = usable.map(function (s) { return s.id; });
+    var unchanged = function () {
+      for (var i = 0; i < ids.length; i++) {
+        if (usable[i].id !== ids[i]) return false;
+      }
+      return true;
+    };
+    // 段数很少时存在"洗回原序"的概率，最多重试 6 次
+    for (var attempt = 0; attempt < 6 && unchanged(); attempt++) {
+      for (var i = usable.length - 1; i > 0; i--) {
+        var j = Math.floor(Math.random() * (i + 1));
+        var t = usable[i];
+        usable[i] = usable[j];
+        usable[j] = t;
+      }
+    }
+    if (unchanged()) { // 兜底：交换前两段，确保用户看得到变化
+      var t2 = usable[0];
+      usable[0] = usable[1];
+      usable[1] = t2;
+    }
+    stopSegPlayback();
+    state.segments = usable.concat(failed);
+    renderList();
+    setStatus('已随机排序（共 ' + usable.length + ' 段）');
+    flashCoach('已随机排序');
   }
 
   /** 重置某片段的剪切范围为整段 */
@@ -717,7 +867,7 @@
      * 此时 push 一个 pcm=null 的新段会让 streamMerge 读 s.pcm.sampleRate 抛错，
      * 且该行在 try 之外，OPFS 半成品与句柄不会被 abort 清理。 */
     if (state.busy) {
-      setStatus('合并进行中：请先取消合并，再导入新文件', true);
+      setStatus('当前正在合成，请先取消合成后再导入', true);
       return;
     }
     var added = [];
@@ -748,7 +898,7 @@
     });
     if (!added.length) return;
     renderList();
-    setStatus('已加入 ' + added.length + ' 个文件，正在解码（' + added[0].name + '）…');
+    setStatus('已加入 ' + added.length + ' 个文件，正在读取（' + added[0].name + '）…');
     added.forEach(function (seg) { decodeQueue.push(seg); });
     pumpQueue();
   }
@@ -768,7 +918,7 @@
       if (!seg.removed) {
         seg.decoding = false;
         seg.failed = true;
-        seg.errorMsg = '解码异常：' + (err && err.message ? err.message : err);
+        seg.errorMsg = '读取异常：' + (err && err.message ? err.message : err);
         setStatus(seg.errorMsg, true);
       }
       renderList(true);
@@ -1055,7 +1205,7 @@
 
       var best = null;
       for (var att = 0; !preFb && att < MAX_ATTEMPTS; att++) {
-        if (att > 0) setStatus('平台解码疑似丢帧，正在重试（' + (att + 1) + '/' + MAX_ATTEMPTS + '）…');
+        if (att > 0) setStatus('音频读取异常，正在重试（' + (att + 1) + '/' + MAX_ATTEMPTS + '）…');
         var ab = att === 0 ? buf : await readAsArrayBuffer(seg.blob);
         var one = null;
         try {
@@ -1109,7 +1259,7 @@
           var sniff2 = AudioCore.sniffFormat(headBytes);
           if (sniff2.container === 'mp4' || sniff2.container === 'aac-adts') {
             try {
-              setStatus('平台解码疑似丢帧，改用内置 AAC 解码器（faad2）…');
+              setStatus('音频读取异常，正在改用兼容方式…');
               var fullBytes = new Uint8Array(await readAsArrayBuffer(seg.blob));
               var wasmRes = await fallbackDecodeAac(fullBytes, sniff2.container);
               var wasmDur = wasmRes.pcm.channels[0].length / wasmRes.pcm.sampleRate;
@@ -1173,7 +1323,7 @@
         if (seg.removed) return; // 解码期间被删除：不再渲染/汇报幽灵片段
         renderList();
         var rest = decodeQueue.length;
-        reportDecodeStatus(seg, '已解码「' + seg.name + '」（' + fmtTime(seg.duration) + '）' +
+        reportDecodeStatus(seg, '已读取「' + seg.name + '」（' + fmtTime(seg.duration) + '）' +
           (rest > 0 ? '，队列还剩 ' + rest + ' 个' : '') +
           '。当前共 ' + state.segments.length + ' 段，合计 ' + fmtTime(totalDuration()));
         return;
@@ -1231,7 +1381,7 @@
         // 未必可信——它可能是把垃圾数据硬解出来的。此时仍采用其输出（否则那段会静默消失），
         // 但必须显式标注，让用户试听确认后再决定是否留下。
         seg.warn = fbShortWarn || (platformSuspicious
-          ? '平台解码结果为 0 帧，内容由内置解码器还原，请试听确认后再合并'
+          ? '平台解码结果为 0 帧，内容由内置解码器还原，请试听确认后再合成'
           : null);
         var label = (fb.decoder === 'mpg123' ? 'MP3/MPEG'
           : fb.decoder === 'wasm-faad2' ? 'AAC'
@@ -1241,7 +1391,7 @@
         if (fb.embedded) {
           reportDecodeStatus(seg, '「' + seg.name + '」容器与内部编码不一致（识别为 ' +
             (info.label || '未知容器') + '，内部含 MP3 数据），已自动提取 ' +
-            fb.embedded.frames + ' 帧解码完成：' + fmtTime(seg.duration) +
+            fb.embedded.frames + ' 帧读取完成：' + fmtTime(seg.duration) +
             '，合计 ' + fmtTime(totalDuration()));
         } else if (preFb) {
           reportDecodeStatus(seg, '「' + seg.name + '」已用内置解码器（' + label +
@@ -1252,7 +1402,7 @@
             '，请试听确认内容是否完整，若不满意可删除该片段');
         } else {
           reportDecodeStatus(seg, '「' + seg.name + '」平台解码器不支持，已用内置解码器（' + label +
-            '）解码完成：' + fmtTime(seg.duration) + '，合计 ' + fmtTime(totalDuration()));
+            '）读取完成：' + fmtTime(seg.duration) + '，合计 ' + fmtTime(totalDuration()));
         }
         return;
       }
@@ -1305,7 +1455,7 @@
     // 合并进行中禁止增删：streamMerge 持有的是开始时捕获的片段数组，
     // 此时删除只会从界面上消失，结果里仍然包含——必须先取消合并
     if (state.busy) {
-      setStatus('合并进行中：请先取消合并，再调整片段列表', true);
+      setStatus('当前正在合成，请先取消合成后再调整片段列表', true);
       return;
     }
     var seg = state.segments.find(function (s) { return s.id === id; });
@@ -1405,7 +1555,7 @@
       hint = 'WAV 无损：约 ' + fmtSize(estimateTargetRate() * mergeTargetChannels() * 2) +
         '/秒（' + (mergeTargetChannels() === 1 ? '单声道' : '立体声') + '），兼容性最好，适合存档。';
       if (isIOSDevice()) {
-        hint += 'iOS 上超大 WAV 可能因内存限制被浏览器重载，长音频建议选 MP3 或分段合并。';
+        hint += 'iOS 上超大 WAV 可能因内存限制被浏览器重载，长音频建议选 MP3 或分段合成。';
       }
     } else if (state.format === 'mp3') {
       hint = 'MP3 有损压缩：体积约为 WAV 的 1/10，编码在本地完成，长文件需要几十秒。';
@@ -1418,7 +1568,7 @@
         hint += ' 已检测到全部片段为单声道，将按单声道编码（更快、体积更小）。';
       }
     } else {
-      hint = 'M4A(AAC) 实时编码：按播放速度录制合并结果，耗时与音频等长，期间请保持页面在前台。';
+      hint = 'M4A(AAC) 实时编码：按播放速度录制合成结果，耗时与音频等长，期间请保持页面在前台。';
     }
     $('formatHint').textContent = hint;
   }
@@ -1461,15 +1611,70 @@
 
   function updateActionBar() {
     var bar = $('actionBar');
+    updateStepStates(); // 空列表时底栏隐藏，但步骤状态仍要更新
     if (state.segments.length === 0) {
       bar.hidden = true;
+      updateCoach();
       return;
     }
     bar.hidden = false;
     var decoding = decodingCount();
     var text = state.segments.length + ' 段 · 合计 ' + fmtTime(totalDuration());
-    if (decoding > 0) text = '解码中 ' + decoding + ' 个…（' + text + '）';
+    if (decoding > 0) text = '正在读取 ' + decoding + ' 个…（' + text + '）';
     $('actionSummary').textContent = text;
+    updateCoach();
+  }
+
+  /**
+   * 三步状态：仅切换序号块配色（普通灰 / 当前蓝 / 完成绿）。
+   * 纯视觉标记，不参与任何流程判断——步骤是否"完成"只由列表与结果推导。
+   */
+  function updateStepStates() {
+    var steps = document.querySelectorAll('.step-card[data-step]');
+    if (!steps.length) return;
+    var hasSeg = state.segments.length > 0;
+    var done = !$('resultBox').hidden && !!state.mergedBlob;
+    for (var i = 0; i < steps.length; i++) {
+      var n = steps[i].getAttribute('data-step');
+      var isDone = (n === '1' && hasSeg) || (n === '2' && done) || (n === '3' && done);
+      var isCurrent = (n === '1' && !hasSeg) || (n === '2' && hasSeg && !done);
+      steps[i].classList.toggle('is-done', isDone);
+      steps[i].classList.toggle('is-current', isCurrent && !isDone);
+    }
+  }
+
+  /**
+   * 底部那行"现在该点什么"。
+   * 目标用户不会自己判断下一步，所以这里按状态直接给一句可执行的指令，
+   * 并且**点名按钮上的字**（「重复 10 次」「合成一个文件」），让人一眼对上号。
+   */
+  /** 拒绝操作的统一出口：既写进状态栏，也闪现在底栏（那里一定看得见） */
+  function refuse(msg) {
+    setStatus(msg, true);
+    flashCoach(msg, true);
+  }
+
+  function updateCoach() {
+    var p = $('coach');
+    if (!p || coachTimer) return; // 临时提示优先，计时结束后自动回落
+
+    if (state.busy) {
+      p.textContent = '正在合成';   // 具体百分比由 setProgress 补上
+      return;
+    }
+    if (!$('resultBox').hidden && state.mergedBlob) {
+      p.textContent = '合成完成，可以试听或保存';
+      return;
+    }
+    if (decodingCount() > 0) {
+      p.textContent = '正在读取音频，请稍候';
+      return;
+    }
+    if (state.segments.length === 0) {
+      p.textContent = '请先导入音频';
+      return;
+    }
+    p.textContent = '点击「合成一个文件」开始处理';
   }
 
   /**
@@ -1481,6 +1686,7 @@
     // 异步回调重建列表，segDrag.li 会指向游离节点，出现重复行或拖拽失效。
     // 推迟到 endDrag 之后补渲染；副作用（估算/按钮状态）仍然立即执行。
     if (segDrag) { pendingRender = true; return; }
+    clearCoachFlash();
     if (!keepResult) hideResult();
     updateActionBar();
     updateSizeEstimate();
@@ -1490,15 +1696,20 @@
 
     var ul = $('segmentList');
     ul.textContent = '';
+    /* 空列表时不显示"每行右边四个按钮…"和"清空列表"：没有行可操作，
+       这两块只会让首屏更吵，也容易让人以为要先点"清空"。 */
+    var noSeg = state.segments.length === 0;
+    $('listLegend').hidden = noSeg;
+    $('listFoot').hidden = noSeg;
 
     if (state.segments.length === 0) {
-      ul.appendChild(el('li', 'empty', '还没有片段。导入文件，或录一段。'));
+      ul.appendChild(el('li', 'empty', '暂无音频片段，请先导入音频。'));
       $('listCount').textContent = '0 段';
       return;
     }
 
     $('listCount').textContent =
-      state.segments.length + ' 段 · 合计 ' + fmtTime(totalDuration());
+      state.segments.length + ' 段 · ' + fmtTime(totalDuration());
 
     state.segments.forEach(function (seg, i) {
       var cls = 'seg';
@@ -1510,15 +1721,8 @@
 
       // 拖动把手（pointer events 排序，兼容鼠标与触摸）
       var drag = el('span', 'seg-drag', '⠿');
-      drag.title = '按住拖动调整顺序';
+      drag.title = '按住拖动，可以上下换位置';
       li.appendChild(drag);
-
-      var play = el('button', 'icon-btn play', state.playingId === seg.id ? '⏸' : '▶');
-      play.type = 'button';
-      play.title = '试听';
-      play.dataset.act = 'play';
-      if (seg.decoding || seg.failed) play.disabled = true;
-      li.appendChild(play);
 
       var info = el('div', 'seg-info');
       info.appendChild(el('div', 'seg-name', (i + 1) + '. ' + seg.name));
@@ -1527,21 +1731,30 @@
       if (seg.trimOpen && !seg.decoding && !seg.failed) info.appendChild(buildTrimPanel(seg));
       li.appendChild(info);
 
+      /* 操作按钮一律带中文：图标单看认不出（尤其 ⧉ / ✂），
+         而"试听 / 剪切 / 复制 / 删除"读一遍就知道按了会发生什么。 */
       var actions = el('div', 'seg-actions');
-      var trimBtn = el('button', 'icon-btn', '✂');
+      var playing = state.playingId === seg.id;
+      var play = el('button', 'seg-act play', playing ? '⏸ 停止' : '▶ 试听');
+      play.type = 'button';
+      play.title = '听一下这一段';
+      play.dataset.act = 'play';
+      if (seg.decoding || seg.failed) play.disabled = true;
+      var trimBtn = el('button', 'seg-act', '✂ 剪切');
       trimBtn.type = 'button';
-      trimBtn.title = '剪切片段';
+      trimBtn.title = '剪掉这一段的开头或结尾';
       trimBtn.dataset.act = 'trim';
       if (seg.decoding || seg.failed) trimBtn.disabled = true;
-      var copyBtn = el('button', 'icon-btn', '⧉');
+      var copyBtn = el('button', 'seg-act', '⧉ 复制');
       copyBtn.type = 'button';
-      copyBtn.title = '复制片段';
+      copyBtn.title = '再放一份相同的';
       copyBtn.dataset.act = 'copy';
       if (state.busy) copyBtn.disabled = true;
-      var del = el('button', 'icon-btn danger', '✕');
+      var del = el('button', 'seg-act danger', '✕ 删除');
       del.type = 'button';
-      del.title = '移除';
+      del.title = '这一段不要了';
       del.dataset.act = 'del';
+      actions.appendChild(play);
       actions.appendChild(trimBtn);
       actions.appendChild(copyBtn);
       actions.appendChild(del);
@@ -1553,8 +1766,8 @@
 
   /** 片段元信息文本（含剪切范围提示） */
   function segMetaText(seg) {
-    if (seg.decoding) return '解码中…';
-    if (seg.failed) return '解码失败：' + (seg.errorMsg || '格式不支持');
+    if (seg.decoding) return '正在读取…';
+    if (seg.failed) return '无法读取：' + (seg.errorMsg || '格式不支持');
     var text = seg.source + (seg.usedFallback ? '（内置解码）' : '') + ' · ' +
       fmtTime(segEffectiveDuration(seg)) +
       ' · ' + Math.round(seg.sampleRate / 1000) + 'kHz · ' +
@@ -1660,18 +1873,6 @@
   }
 
   /* ---------------- 录音 ---------------- */
-  /** 微信内置浏览器检测（UA 含 MicroMessenger） */
-  function isWeChat() {
-    return /MicroMessenger/i.test(navigator.userAgent);
-  }
-
-  /** 微信内的操作引导（内置浏览器对麦克风/文件选择限制较多） */
-  function weChatTip() {
-    return isWeChat()
-      ? '。微信内置浏览器限制较多，请点右上角 ⋯ 选择「用默认浏览器打开」'
-      : '';
-  }
-
   /**
    * 录音容器候选顺序（按平台）。
    *
@@ -1727,7 +1928,7 @@
       return;
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setStatus('当前浏览器不支持录音（需要 HTTPS 或 localhost 环境）' + weChatTip(), true);
+      setStatus('当前浏览器不支持录音（需要 HTTPS 或 localhost 环境）', true);
       return;
     }
     if (typeof MediaRecorder === 'undefined') {
@@ -1778,8 +1979,7 @@
       }
       console.error(err);
       var msg = err && err.name === 'NotAllowedError'
-        ? '麦克风权限被拒绝，请在浏览器设置中允许后重试' +
-          (isWeChat() ? '；或点右上角 ⋯ 用默认浏览器打开' : '')
+        ? '麦克风权限被拒绝，请在浏览器设置中允许后重试'
         : '无法启动录音：' + (err && err.message ? err.message : err);
       setStatus(msg, true);
     } finally {
@@ -1806,7 +2006,7 @@
     // 录制实际时长（秒）：用于和"解码出来的时长"比对，识别坏容器/坏编码器产出的残文件
     var recordedSec = state.recordStart ? (Date.now() - state.recordStart) / 1000 : 0;
     state.recordStart = 0;
-    setStatus('录音结束（' + fmtSize(blob.size) + '），加入列表并解码…');
+    setStatus('录音结束（' + fmtSize(blob.size) + '），已加入列表，正在读取…');
     enqueueFiles(
       [new File([blob], '录音 ' + nowStamp() + '.' + guessExt(blob.type), { type: blob.type })],
       [recordedSec]
@@ -1958,15 +2158,30 @@
   /** 合并前确保所有片段都有解码数据（被释放过的重新解码） */
   async function ensureAllDecoded(token) {
     var pending = state.segments.filter(function (s) { return s.released && !s.failed; });
+    /* 同源去重：整体复制出来的副本与原件共用同一个 blob。若逐个解码，
+     * ×10 之后会把同一文件解 10 遍——内存与耗时都成倍放大，移动端极易被系统杀掉。
+     * 这里按 blob 记录已解出的 PCM，同源片段直接共享引用。 */
+    var pcmByBlob = new Map();
+    state.segments.forEach(function (s) {
+      if (s.pcm && s.blob) pcmByBlob.set(s.blob, s.pcm);
+    });
     for (var i = 0; i < pending.length; i++) {
       // 取消发生在重解码队列中时立即停止，不再把剩余片段全量解一遍（大文件尤其明显）
       if (token !== state.mergeToken) throw canceledError();
       var seg = pending[i];
+      var shared = seg.blob ? pcmByBlob.get(seg.blob) : null;
+      if (shared) {
+        seg.pcm = shared;
+        seg.released = false;
+        seg.decoding = false;
+        continue;
+      }
       seg.released = false;
       seg.decoding = true;
       renderList(true);
-      setStatus('正在准备合并：重新解码「' + seg.name + '」…');
+      setStatus('正在准备合成：读取「' + seg.name + '」…');
       await decodeSegment(seg);
+      if (seg.pcm && seg.blob) pcmByBlob.set(seg.blob, seg.pcm);
     }
     renderList(true);
   }
@@ -1974,12 +2189,22 @@
   /** 合并内存估算（字节）：输入解码数据 + 输出文件（时长按剪切后有效时长） */
   function estimateMergeBytes() {
     var inputs = 0, dur = 0;
+    // 整体复制出的副本共享同一份 PCM / 同一个源文件，按对象与 blob 双重去重后
+    // 只计一次；否则 ×10 会把输入内存估成实际值的 10 倍，误触 iOS/内存告警。
+    var countedPcm = new Set();
+    var countedBlob = new Set();
     state.segments.forEach(function (s) {
       var eff = segEffectiveDuration(s);
       dur += eff;
       if (s.pcm) {
+        if (countedPcm.has(s.pcm)) return;
+        countedPcm.add(s.pcm);
+        if (s.blob) countedBlob.add(s.blob);
         inputs += s.pcm.channels[0].length * s.pcm.channels.length * 4;
+      } else if (s.blob && countedBlob.has(s.blob)) {
+        return; // 同源片段合并前只解码一次，内存只占一份
       } else {
+        if (s.blob) countedBlob.add(s.blob);
         inputs += eff * (s.sampleRate || 44100) * (s.channels || 1) * 4;
       }
     });
@@ -2021,17 +2246,17 @@
         { targetSampleRate: targetRate, targetChannels: mergeTargetChannels(), gapSec: gapSec, fadeMs: 8 }
       );
 
-      // 归一化全局增益（与"先拼接再归一化"等价：拼接后峰值 = 各段淡变后峰值的最大者）
-      var gain = 1;
+      /* 归一化：**逐段**算增益。
+       * 旧实现取全列表峰值算一个增益，只保证整体不削波，
+       * 一段 0.8、一段 0.1 时成品仍是 8 倍音量差——与「统一各片段音量」不符。 */
+      var gainByIndex = {};
       if ($('normalizeChk').checked) {
-        var peak = 0;
         plan.parts.forEach(function (p) {
-          peak = Math.max(peak, AudioCore.segmentPeakAfterFade(
+          gainByIndex[p.index] = AudioCore.segmentGain(AudioCore.segmentPeakAfterFade(
             segs[p.index].pcm, plan.targetSampleRate, plan.targetChannels, 8,
             p.trimStart, p.trimEnd
           ));
         });
-        if (peak > 0 && isFinite(peak)) gain = Math.min(0.89 / peak, 8);
       }
 
       // WAV：头部先行（总帧数已由 planMerge 算出，无需回头补写）
@@ -2096,7 +2321,7 @@
         var conv = AudioCore.createSegmentConverter(seg.pcm, {
           targetRate: plan.targetSampleRate,
           targetChannels: plan.targetChannels,
-          gain: gain,
+          gain: gainByIndex[part.index] || 1,
           fadeMs: 8,
           srcStart: part.trimStart,
           srcEnd: part.trimEnd,
@@ -2111,7 +2336,7 @@
           writtenFrames += end - done;
           done = end;
           setProgress(writtenFrames / plan.totalFrames,
-            state.format === 'mp3' ? 'MP3 编码中' : '写出中');
+            '正在合成');
           // 每 8 块让出一次主线程（约 5 秒音频/次）：进度足够流畅，
           // 又不会为长文件积累出几十秒的纯等待
           if ((++yieldCount & 7) === 0) await nextFrame();
@@ -2123,7 +2348,7 @@
         // 该段已消费：释放解码数据（保留 blob；重试时 ensureAllDecoded 重建）
         releaseSegmentPcm(seg);
         setStatus('已处理 ' + (pi + 1) + '/' + plan.parts.length +
-          ' 段（' + seg.name + '），输入内存已释放');
+          ' 段（' + seg.name + '）');
       }
 
       if (state.format === 'mp3') {
@@ -2158,7 +2383,7 @@
           ch: plan.targetChannels,
           sink: sink ? (sink.kind || 'opfs') : 'memory',
           normalize: $('normalizeChk').checked,
-          gain: +gain.toFixed(3),
+          gain: gainSummary(gainByIndex),
           gap: gapSec,
           totalFrames: plan.totalFrames,
           writtenFrames: writtenFrames,
@@ -2184,7 +2409,7 @@
    * 归一化/淡变经 GainNode 自动化实现；采样率不一致时仅对该段做一次
    * 瞬时重采样拷贝（声道交由 WebAudio 上混规则处理）。
    */
-  function encodeM4AScheduled(segs, targetRate, gapSec, gain, fadeSec, token, onProgress) {
+  function encodeM4AScheduled(segs, targetRate, gapSec, gains, fadeSec, token, onProgress) {
     return new Promise(function (resolve, reject) {
       var ctx = state.audioCtx;
       var dest = ctx.createMediaStreamDestination();
@@ -2239,14 +2464,15 @@
         var dur = buf.duration;
         var src = ctx.createBufferSource();
         src.buffer = buf;
+        var segGain = (gains && typeof gains[segIndex] === 'number') ? gains[segIndex] : 1;
         var g = ctx.createGain();
         if (dur > fadeSec * 2) {
           g.gain.setValueAtTime(0, t);
-          g.gain.linearRampToValueAtTime(gain, t + fadeSec);
-          g.gain.setValueAtTime(gain, t + dur - fadeSec);
+          g.gain.linearRampToValueAtTime(segGain, t + fadeSec);
+          g.gain.setValueAtTime(segGain, t + dur - fadeSec);
           g.gain.linearRampToValueAtTime(0, t + dur);
         } else {
-          g.gain.value = gain;
+          g.gain.value = segGain;
         }
         src.connect(g);
         g.connect(dest);
@@ -2314,11 +2540,11 @@
   async function doMerge() {
     var segs = state.segments;
     if (!segs.length) {
-      setStatus('请先导入或录制至少一段音频', true);
+      setStatus('请先导入或录制音频', true);
       return;
     }
     if (decodingCount() > 0 || segs.some(function (s) { return s.failed; })) {
-      setStatus('请先等待所有片段解码完成（或移除失败的片段）', true);
+      setStatus('请等待音频读取完成，或删除无法读取的片段', true);
       return;
     }
     if (state.format === 'mp3' && !(window.lamejs && window.lamejs.Mp3Encoder)) {
@@ -2333,7 +2559,7 @@
     var token = ++state.mergeToken;
     hideResult(); // 旧结果与新合并无关，先清掉（同时释放其 blob URL）
     setBusy(true);
-    setStatus('正在准备合并…');
+    setStatus('正在准备合成…');
     showProgress(0);
 
     try {
@@ -2342,7 +2568,7 @@
         await ensureAllDecoded(token);
         if (token !== state.mergeToken) throw canceledError();
         if (decodingCount() > 0 || segs.some(function (s) { return s.failed; })) {
-          throw new Error('请先等待所有片段解码完成（或移除失败的片段）');
+          throw new Error('请等待音频读取完成，或删除无法读取的片段');
         }
       }
 
@@ -2357,24 +2583,22 @@
         if (token !== state.mergeToken) throw canceledError();
         var mTarget = AudioCore.pickTargetRate(segs.map(function (s) { return s.pcm.sampleRate; }));
         var mGap = parseFloat($('gapRange').value) || 0;
-        var mGain = 1;
+        var mGains = [];
         if ($('normalizeChk').checked) {
-          var mPeak = 0;
           for (var mi = 0; mi < segs.length; mi++) {
             // 峰值扫描是同步长任务；每 4 段让出一次，让「取消」在准备阶段就能生效
             if (token !== state.mergeToken) throw canceledError();
             if (mi > 0 && mi % 4 === 0) await nextFrame();
             var ms = segs[mi];
-            // 与 WAV/MP3 路径一致：只统计剪切后区间，否则被剪掉的响段会压低增益
+            // 与 WAV/MP3 路径一致：只统计剪切后区间，且按段独立计算
             var t = segTrimFrames(ms);
-            mPeak = Math.max(mPeak, AudioCore.segmentPeakAfterFade(
+            mGains[mi] = AudioCore.segmentGain(AudioCore.segmentPeakAfterFade(
               ms.pcm, mTarget, 2, 8, t.start, t.end
             ));
           }
-          if (mPeak > 0 && isFinite(mPeak)) mGain = Math.min(0.89 / mPeak, 8);
         }
-        var r = await encodeM4AScheduled(segs, mTarget, mGap, mGain, 0.008, token, function (p) {
-          setProgress(p, 'M4A 实时编码中');
+        var r = await encodeM4AScheduled(segs, mTarget, mGap, mGains, 0.008, token, function (p) {
+          setProgress(p, '正在合成');
         });
         if (token !== state.mergeToken) throw canceledError();
         var mDur = segs.reduce(function (a, s) { return a + segEffectiveDuration(s); }, 0) +
@@ -2395,25 +2619,25 @@
         var iosOk = window.confirm(
           'iOS 浏览器内存有限：本次将生成约 ' + fmtSize(est.out) + ' 的 ' +
           state.format.toUpperCase() + ' 文件，\n继续可能触发页面重载（表现为"自动刷新"、结果丢失）。\n\n' +
-          '建议改用 MP3（体积约为 1/10），或分段合并。\n\n仍要继续吗？'
+          '建议改用 MP3（体积约为 1/10），或分段合成。\n\n仍要继续吗？'
         );
         if (!iosOk) {
           // 弹窗被拒：必须关闭已打开的 OPFS 写句柄，否则留下未关闭的 writable
           // 和孤儿文件（同名文件下次可能因句柄未释放而打不开，被迫退回内存模式）
           if (sink) await sink.abort();
-          setStatus('已取消合并（iOS 内存保护）');
+          setStatus('已取消合成（iOS 内存保护）');
           return;
         }
       }
       if (!sink && est.total > 1200 * 1024 * 1024) {
         // 无流式落盘且估算内存危险：明确警告，让用户选择，而不是 silent crash
         var proceed = window.confirm(
-          '本次合并预计需要约 ' + fmtSize(est.total) + ' 内存，且当前浏览器不支持流式落盘（OPFS）。' +
-          '继续可能因内存不足导致页面重载。\n\n建议：分段合并、改用 MP3 输出，或换用支持 OPFS 的浏览器（Chrome/Edge）。\n\n仍要继续吗？'
+          '本次合成预计需要约 ' + fmtSize(est.total) + ' 内存，且当前浏览器不支持流式落盘（OPFS）。' +
+          '继续可能因内存不足导致页面重载。\n\n建议：分段合成、改用 MP3 输出，或换用支持 OPFS 的浏览器（Chrome/Edge）。\n\n仍要继续吗？'
         );
         if (!proceed) {
           if (sink) await sink.abort(); // 同上：关闭写句柄，避免孤儿文件与句柄滞留
-          setStatus('已取消合并（内存估算超限）');
+          setStatus('已取消合成（内存估算超限）');
           return;
         }
         if (token !== state.mergeToken) throw canceledError();
@@ -2432,10 +2656,10 @@
       renderDiag();
     } catch (err) {
       if (err && err.code === 'CANCELED') {
-        setStatus('已取消合并');
+        setStatus('已取消合成');
       } else {
         console.error(err);
-        setStatus('合并失败：' + (err && err.message ? err.message : err), true);
+        setStatus('合成失败：' + (err && err.message ? err.message : err), true);
       }
     } finally {
       hideProgress();
@@ -2491,15 +2715,12 @@
     // 重命名输入框：每次合并完成复位为当日日期（不带 merge 等字样）
     $('resultName').value = todayDate();
     $('resultNameExt').textContent = '.' + ext;
-    $('nameHint').textContent = '默认按当日日期命名；可改成自己需要的名称，扩展名自动添加。';
-    $('resultMeta').textContent = ext.toUpperCase() +
-      (meta.bitrate ? ' · ' + meta.bitrate + ' kbps' : '') +
-      ' · ' + Math.round(meta.sampleRate / 1000) + 'kHz' +
-      ' · 时长 ' + fmtTime(meta.durationSec) +
-      ' · 大小 ' + fmtSize(blob.size);
+    $('nameHint').textContent = '默认使用当天日期命名，可自行修改。文件扩展名会自动添加。';
+    $('resultMeta').textContent = '时长 ' + fmtTime(meta.durationSec) +
+      ' · 大小 ' + fmtSize(blob.size) + ' · ' + ext.toUpperCase();
     $('resultBox').hidden = false;
     /* Android 上原生分享面板会把音频当「歌曲」弹出播放器，且无法把文件直接
-     * 分享到微信；隐藏「分享」按钮，只保留「下载到设备」。iOS/桌面仍显示分享。 */
+     * 分享到微信；隐藏「分享」按钮，只保留「保存到设备」。iOS/桌面仍显示分享。 */
     $('btnShare').hidden = isAndroidDevice();
     $('downloadHint').hidden = isIOSDevice();  // iOS 走保存链接，文案由 saveHint 给出
     // 新结果生成后，上一轮的保存链接已失效（服务端文件仍是旧的，blob URL 指向旧结果）
@@ -2508,8 +2729,10 @@
     $('btnSaveFile').hidden = false;   // 复位：iOS 兜底时可能被临时隐藏过
     $('saveBox').hidden = !state.serverReady;
     var big = blob.size > 60 * 1024 * 1024;
-    setStatus('合并完成，可试听、下载到设备' + (isIOSDevice() ? '或分享' : '') +
-      (big ? '（文件较大，点「试听」时才加载，避免 iOS 因内存不足重载页面）' : ''));
+    updateStepStates();
+    $('coach').textContent = '合成完成，可以试听或保存';
+    setStatus('合成完成，请试听并确认结果' +
+      (big ? '（文件较大，点击「试听」时才开始加载，避免 iOS 因内存不足刷新页面）' : ''));
   }
 
   /**
@@ -2576,7 +2799,7 @@
     btn.disabled = true;
     uploadState.busy = true;
     showProgress(0, '上传');
-    setStatus('正在上传到本机下载服务…');
+    setStatus('正在生成保存链接…');
 
     return new Promise(function (resolve) {
       var settled = false;
@@ -2616,8 +2839,8 @@
           finish(true);
         } else {
           setServerReady(false);
-          finish(false, '生成下载链接失败：' + ((data && data.error) || ('HTTP ' + xhr.status)) +
-            '。已切回本机保存，请再点一次「下载到设备」');
+          finish(false, '生成保存链接失败：' + ((data && data.error) || ('HTTP ' + xhr.status)) +
+            '。已切回本机保存，请再点一次「保存到设备」');
         }
       };
       function networkFail(msg) {
@@ -2626,7 +2849,7 @@
       }
       xhr.onerror = function () {
         networkFail('连不上下载服务：请确认电脑上运行着 node tools/serve.js，且手机与电脑在同一 Wi-Fi。' +
-          '已切回本机保存，请再点一次「下载到设备」');
+          '已切回本机保存，请再点一次「保存到设备」');
       };
       xhr.ontimeout = function () {
         networkFail('上传超时（下载服务无响应），已切回本机保存');
@@ -2651,9 +2874,9 @@
      * 也可能被直接下载）。此时「生成保存链接」按钮无意义（点了必然失败），隐藏掉。 */
     $('btnSaveFile').hidden = !state.serverReady;
     $('saveBox').hidden = false;
-    $('saveHint').textContent = '点上方链接保存：' + name + '（' + fmtSize(size) + '）。' +
-      'iOS 下载完成后去「文件」App 查看；若点了没反应，长按链接选择「下载链接文件」。';
-    setStatus('下载链接已生成：' + name);
+    $('saveHint').textContent = '点击上方链接保存：' + name + '（' + fmtSize(size) + '）。' +
+      'iOS 上保存完成后可在「文件」App 查看；若点击无反应，长按链接选择「下载链接文件」。';
+    setStatus('保存链接已生成：' + name);
   }
 
   /** 用 <a download> 触发下载；返回值只代表"已挂接"，不保证浏览器真的下载 */
@@ -2675,14 +2898,14 @@
   }
 
   /**
-   * 「下载到设备」专用通道：只走 <a download> / 浏览器下载管理器，
+   * 「保存到设备」专用通道：只走 <a download> / 浏览器下载管理器，
    * 绝不调用 navigator.share，也不 window.open(blobURL)。
    * 这样 Android 上会落到「下载」目录，用户可从文件管理器转发到微信，
    * 不会被系统分享面板当成音乐/歌曲打开某个播放器。
    */
   function downloadToDevice() {
     var src = state.mergedBlob;
-    if (!src) { setStatus('还没有可下载的结果', true); return; }
+    if (!src) { setStatus('还没有可保存的结果', true); return; }
     var url = ensureResultUrl();
     if (!url) return;
     var ext = state.mergedExt || 'wav';
@@ -2690,16 +2913,15 @@
     var size = src.size || 0;
     var ok = downloadViaAnchor(url, filename);
     if (!ok) {
-      setStatus('当前浏览器不支持下载，请改用系统浏览器（Chrome / Edge）打开本页', true);
+      setStatus('当前浏览器不支持保存，请改用系统浏览器（Chrome / Edge）打开本页', true);
       return;
     }
     if (isIOSDevice()) {
       showSaveLink(url, filename, size);
-      $('saveHint').textContent = 'iOS 上若未自动保存，长按上面的链接 →「下载链接文件」，' +
+      $('saveHint').textContent = 'iOS 上若未自动保存，长按上方链接 →「下载链接文件」，' +
         '完成后到「文件」App 的「下载」目录查看。';
     }
-    setStatus('已开始下载：' + filename + '（' + fmtSize(size) + '）。' +
-      '下载完成后到系统「下载」目录找到它，即可转发到微信。');
+    setStatus('已开始保存：' + filename + '（' + fmtSize(size) + '）。');
   }
 
   async function shareOrDownload() {
@@ -2724,7 +2946,7 @@
         var uploaded = await uploadForDownload();
         if (state.mergedBlob !== src) return;
         if (uploaded) return;
-        setStatus('下载服务不可用，已切换为本机保存方式…');
+        setStatus('保存链接服务不可用，已切换为本机保存方式…');
       }
     }
 
@@ -2750,7 +2972,7 @@
           : new File([src], filename, { type: mime });
         // 大文件时原生面板要先把数据交出去，可能等几秒；没有提示容易被当成卡死
         setStatus('正在打开系统分享面板…' + (size > 60 * 1024 * 1024 ? '（文件较大，需等待几秒）' : ''));
-        await navigator.share({ files: [file], title: '合并录音', text: filename });
+        await navigator.share({ files: [file], title: '合成音频', text: filename });
         if (state.mergedBlob !== src) return; // 分享期间结果已被替换：不覆盖新结果的状态
         setStatus('已打开系统分享面板：选「存储到文件」即可保存到「文件」App');
         return;
@@ -2765,26 +2987,26 @@
     if (state.mergedBlob !== src) return; // URL 可能已被 hideResult() revoke
     var anchorOk = downloadViaAnchor(url, filename);
     if (anchorOk && !isIOS) {
-      setStatus('已触发下载：' + filename);
+      setStatus('已开始保存：' + filename);
       return;
     }
 
     // 4) iOS 兜底：给出可操作路径，不再自动跳播放器
     if (isIOS) {
       showSaveLink(url, filename, size);
-      $('saveHint').textContent = 'iOS 未能直接保存「' + filename + '」（' + fmtSize(size) + '）。' +
-        '请按顺序试：① 长按上面的链接 →「下载链接文件」；' +
-        '② 回到结果页用「分享」→ 系统分享面板里选「存储到文件」；' +
+      $('saveHint').textContent = 'iPhone 没能直接保存「' + filename + '」（' + fmtSize(size) + '）。' +
+        '按顺序试：① 长按上面的链接 →「下载链接文件」；' +
+        '② 回到上面点「分享」→ 在系统面板里选「存储到文件」；' +
         (size > 120 * 1024 * 1024
-          ? '③ 文件偏大（' + fmtSize(size) + '），改选 MP3 输出体积约为 1/10，分享成功率更高；'
+          ? '③ 文件偏大（' + fmtSize(size) + '），改选 MP3 后体积约为 1/10，更容易成功；'
           : '③ ') +
-        '④ 或在电脑上运行 node tools/serve.js，用「生成保存链接」走直链下载。';
+        '④ 或在电脑上运行 node tools/serve.js，改用「保存遇到问题？生成保存链接」。';
       setStatus('iOS 无法直接保存，已列出手动保存步骤，请看下方提示', true);
       return;
     }
 
-    if (anchorOk) { setStatus('已触发下载：' + filename); return; }
-    setStatus('当前浏览器不支持自动下载，请改用 Chrome / Edge，或右键播放器另存', true);
+    if (anchorOk) { setStatus('已开始保存：' + filename); return; }
+    setStatus('当前浏览器不支持自动保存，请改用 Chrome / Edge，或右键播放器另存', true);
   }
 
   /* ---------------- 事件绑定 ---------------- */
@@ -2883,11 +3105,28 @@
       doMerge();
     });
 
+    // 整体重复 / 随机排序：与单段复制共用同一套零拷贝副本与既有合成管线
+    // 外观：三态（自动 / 浅色 / 深色），写入 localStorage 后立即生效
+    var themeBtns = document.querySelectorAll('#themeGroup .seg-btn');
+    for (var t = 0; t < themeBtns.length; t++) {
+      themeBtns[t].addEventListener('click', function () {
+        var pref = this.getAttribute('data-theme-opt') || 'auto';
+        try { localStorage.setItem('aml-theme', pref); } catch (e) { /* 隐私模式：仅本次生效 */ }
+        if (window.__AML_THEME__) window.__AML_THEME__.apply(pref);
+        syncThemeButtons(pref);
+      });
+    }
+
+    $('btnDup5').addEventListener('click', function () { duplicateAll(5); });
+    $('btnDup10').addEventListener('click', function () { duplicateAll(10); });
+    $('btnShuffle').addEventListener('click', shuffleSegments);
+
     $('btnClear').addEventListener('click', function () {
       if (state.busy) { // 合并中清空列表同样不影响进行中的合并，只会造成困惑
-        setStatus('合并进行中：请先取消合并，再清空片段列表', true);
+        setStatus('当前正在合成，请先取消合成后再清空列表', true);
         return;
       }
+      if (!window.confirm('确定清空全部片段吗？清空后需要重新导入。')) return;
       stopSegPlayback();
       decodeQueue = [];
       state.segments.forEach(function (s) {
@@ -2921,7 +3160,7 @@
           seg3.trimOpen = false;
           renderList(true);
           if (typeof seg3.trimStart === 'number' || typeof seg3.trimEnd === 'number') {
-            setStatus('「' + seg3.name + '」将只合并 ' +
+            setStatus('「' + seg3.name + '」将只合成 ' +
               fmtSec(seg3.trimStart || 0) + '–' +
               fmtSec(seg3.trimEnd != null ? seg3.trimEnd : seg3.duration) + ' 的部分');
           }
@@ -2978,14 +3217,32 @@
     });
   }
 
+  /** 诊断面板用：把逐段增益压成一行 */
+  function gainSummary(map) {
+    var vals = Object.keys(map).map(function (k) { return map[k]; });
+    if (!vals.length) return '1（未启用）';
+    var min = Math.min.apply(null, vals);
+    var max = Math.max.apply(null, vals);
+    return (min === max ? min.toFixed(3) : min.toFixed(3) + '–' + max.toFixed(3)) + '（逐段）';
+  }
+
+  /** 外观分段控件的选中态与实际生效主题保持一致 */
+  function syncThemeButtons(pref) {
+    var btns = document.querySelectorAll('#themeGroup .seg-btn');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('active', btns[i].getAttribute('data-theme-opt') === pref);
+    }
+  }
+
   /* ---------------- 启动 ---------------- */
   document.addEventListener('DOMContentLoaded', function () {
     try {
       bind();
       detectFormats();
-      setFormat('mp3');
+      setFormat('wav');
+      syncThemeButtons(window.__AML_THEME__ ? window.__AML_THEME__.readPref() : 'auto');
       renderList();
-      setStatus('导入音频或录一段，然后点底部「合并」。');
+      setStatus('点击「＋ 选择音频文件」导入音频。');
 
       // 探测局域网下载服务（tools/serve.js）：可用才显示「生成保存链接」
       probeDownloadServer();

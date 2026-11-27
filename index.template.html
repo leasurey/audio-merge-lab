@@ -4,16 +4,19 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <!-- iOS 状态栏颜色随系统明暗模式切换（HIG: 提供 light / dark 两套） -->
-<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<!-- 地址栏 / 状态栏颜色：初值给浅色，theme-init 会按实际主题改写 -->
+<meta name="theme-color" content="#F2F2F7">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="description" content="浏览器里把多段录音拼成一个文件，输出 WAV / MP3 / M4A。iPhone、安卓、电脑都能用。">
+<meta name="description" content="多段录音合并为一个音频文件，支持重复、随机排序和多种音频格式。无需安装，本地处理，文件不会上传。">
 <title>录音合并器 · Audio Merge Lab</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<script>
+/*THEME*/
+</script>
 <script>
 /*GUARD*/
 </script>
@@ -27,111 +30,155 @@
 <body>
 <div class="wrap">
 
-  <!-- 应用标识：主标题 → 一句话功能 → 一句实测事实 → 次级入口 -->
+  <!-- 头部：名称 → 一句话作用 → 三步导览 → 隐私承诺 -->
   <header class="app-header">
     <div class="app-identity">
       <span class="app-mark" aria-hidden="true"><i></i><i></i><i></i></span>
       <div class="app-identity-text">
         <h1>录音合并器</h1>
-        <p class="app-subtitle">Audio Merge Lab</p>
+        <p class="app-subtitle">多段录音，一键合并</p>
       </div>
     </div>
-    <p class="app-intro">导入几段录音，调整顺序，合并成一个文件。</p>
+    <p class="app-intro">支持重复、随机排序和格式转换。本地处理，无需注册。</p>
+    <!-- 三步导览：与下方三张卡片的标题一一对应 -->
+    <ol class="quick-steps" aria-label="三步完成">
+      <li><b aria-hidden="true">1</b><span>导入音频</span></li>
+      <li><b aria-hidden="true">2</b><span>重复与排序</span></li>
+      <li><b aria-hidden="true">3</b><span>合成与保存</span></li>
+    </ol>
     <div class="privacy-row">
-      <span class="privacy-chip">不上传，断网也能用</span>
-      <a class="header-link" href="guide.html">使用指南 →</a>
+      <span class="privacy-chip">不上传 · 支持离线使用</span>
+      <a class="header-link" href="guide.html">详细说明 →</a>
     </div>
   </header>
 
   <main>
-    <!-- 步骤 1：添加片段 -->
-    <section class="card" aria-labelledby="step1Title">
+    <!-- 第 1 步：导入音频 -->
+    <section class="card step-card" data-step="1" aria-labelledby="step1Title">
       <div class="card-head">
         <span class="step-badge" aria-hidden="true">1</span>
         <div class="card-head-text">
-          <h2 id="step1Title">添加片段</h2>
-          <p class="card-desc">导入音频文件，或直接录一段</p>
+          <h2 id="step1Title">导入音频</h2>
+          <p class="card-desc">选择一个或多个音频文件，也可以直接录音。</p>
         </div>
       </div>
       <div class="card-body">
         <div class="btn-row">
           <!-- label[for] 原生激活 file input：iOS WKWebView（Chrome/Edge/Firefox on iOS 均强制使用）
                不响应 JS 对 display:none 的 input 的程序化 click()，必须走 label 关联 + 视觉隐藏 -->
-          <label class="btn primary btn-lg" id="btnImport" for="fileInput">＋ 导入音频文件</label>
-          <button class="btn ghost btn-lg" id="btnRecord" type="button">开始录音</button>
+          <label class="btn primary btn-xl" id="btnImport" for="fileInput">＋ 选择音频文件</label>
+          <button class="btn ghost btn-xl" id="btnRecord" type="button">🎙 开始录音</button>
         </div>
         <input type="file" id="fileInput" class="file-input-hidden" accept="audio/*,video/mp4,video/quicktime,video/x-m4v,.mp3,.m4a,.mp4,.mov,.m4v,.aac,.wav,.webm,.ogg,.flac" multiple>
         <!-- 兼容模式：部分国产内核（X5/夸克/UC/厂商自带）对 accept 过滤有已知 bug，
              会显示"没有音频文件"或直接不弹窗；此入口不过滤格式，选中后照常解码校验 -->
         <input type="file" id="fileInputAny" class="file-input-hidden" multiple>
-        <label class="alt-import" for="fileInputAny" id="btnImportAny">选不到文件？用兼容模式选择（不过滤格式）</label>
+        <label class="alt-import" for="fileInputAny" id="btnImportAny">无法找到音频文件？可以尝试选择「不过滤格式」。</label>
         <div class="rec-indicator">
           <span class="rec-dot" id="recordDot" hidden></span>
           <span id="recordTime"></span>
         </div>
-        <p class="hint">mp3 / m4a / wav / mp4 / mov / webm / ogg / flac，可多选。</p>
+        <p class="tip-line">手机录音通常保存在「语音备忘录」或「录音机」中。也可以选择设备中已有的音频文件。</p>
       </div>
     </section>
 
-    <!-- 步骤 2：片段列表（顺序、试听、剪切、复制） -->
-    <section class="card" aria-labelledby="step2Title">
+    <!-- 第 2 步：重复与排序 -->
+    <section class="card step-card" data-step="2" aria-labelledby="step2Title">
       <div class="card-head">
         <span class="step-badge" aria-hidden="true">2</span>
         <div class="card-head-text">
-          <h2 id="step2Title">调整顺序</h2>
-          <p class="card-desc">按住 ⠿ 拖动排序，可试听、剪切或复制</p>
+          <h2 id="step2Title">重复与排序</h2>
+          <p class="card-desc">重复：按当前顺序重复整个片段列表。随机排序：随机调整片段顺序。</p>
         </div>
         <span class="count" id="listCount">0 段</span>
       </div>
+
+      <!-- 三个大方块按钮：一个按钮一个动作，下方小字写结果 -->
+      <div class="card-tools">
+        <button class="tool-tile" id="btnDup5" type="button">
+          <b>重复 5 次</b><span>总时长 ×5</span>
+        </button>
+        <button class="tool-tile" id="btnDup10" type="button">
+          <b>重复 10 次</b><span>总时长 ×10</span>
+        </button>
+        <button class="tool-tile" id="btnShuffle" type="button">
+          <b>随机排序</b><span>随机调整顺序</span>
+        </button>
+      </div>
+      <p class="tip-line tip-line-tight">重复操作可以叠加。</p>
+
       <div class="card-body card-body-flush">
+        <!-- 按钮直接写中文，不靠图标猜；拖动把手单独说明 -->
+        <p class="list-legend" id="listLegend">点击片段右侧按钮，可试听、剪切、复制或删除。拖动左侧手柄可调整片段顺序。</p>
         <ul class="seg-list" id="segmentList"></ul>
       </div>
-      <div class="card-foot">
+      <div class="card-foot" id="listFoot">
         <button class="btn ghost" id="btnClear" type="button">清空列表</button>
       </div>
     </section>
 
-    <!-- 步骤 3：输出与选项（标签列 / 控件列 / 数值列三列对齐） -->
-    <section class="card" aria-labelledby="step3Title">
+    <!-- 第 3 步：输出音频（高级设置默认收起） -->
+    <section class="card step-card" data-step="3" aria-labelledby="step3Title">
       <div class="card-head">
         <span class="step-badge" aria-hidden="true">3</span>
         <div class="card-head-text">
-          <h2 id="step3Title">输出与选项</h2>
-          <p class="card-desc">格式、位率、间隔与音量</p>
+          <h2 id="step3Title">输出音频</h2>
+          <p class="card-desc">默认格式：WAV</p>
         </div>
       </div>
       <div class="card-body">
-        <div class="opt-group">
-          <div class="opt-row">
-            <label class="opt-label">输出格式</label>
-            <div class="seg-control" id="formatGroup">
-              <button type="button" class="seg-btn" data-fmt="wav">WAV</button>
-              <button type="button" class="seg-btn active" data-fmt="mp3">MP3</button>
-              <button type="button" class="seg-btn" data-fmt="m4a" id="fmtM4a" hidden>M4A</button>
+        <p class="tip-line tip-line-top">WAV 无损、合成最快；体积约 10 MB/分钟，发微信前可在「高级设置」改用 MP3。</p>
+        <!-- 高级设置与下方操作提示合并为一个分组：两条分开的灰底会黏在一起 -->
+        <div class="adv-group">
+        <details class="adv">
+          <summary>⚙️ 高级设置</summary>
+          <div class="adv-body">
+            <div class="opt-group">
+              <div class="opt-row">
+                <label class="opt-label">输出格式</label>
+                <div class="seg-control" id="formatGroup">
+                  <button type="button" class="seg-btn active" data-fmt="wav">WAV</button>
+                  <button type="button" class="seg-btn" data-fmt="mp3">MP3</button>
+                  <button type="button" class="seg-btn" data-fmt="m4a" id="fmtM4a" hidden>M4A</button>
+                </div>
+              </div>
+              <div class="opt-row opt-row-select" id="bitrateRow" hidden>
+                <label class="opt-label" for="bitrateSel">MP3 比特率</label>
+                <select id="bitrateSel">
+                  <option value="96">96 kbps · 编码较慢</option>
+                  <option value="128" selected>128 kbps</option>
+                  <option value="192">192 kbps</option>
+                  <option value="256">256 kbps</option>
+                  <option value="320">320 kbps</option>
+                </select>
+              </div>
+              <div class="opt-row">
+                <label class="opt-label" for="gapRange">片段间隔</label>
+                <input type="range" id="gapRange" min="0" max="3" step="0.1" value="0">
+                <output id="gapValue">0.0 秒</output>
+              </div>
+              <div class="opt-row opt-row-theme">
+                <span class="opt-label">外观</span>
+                <div class="seg-control" id="themeGroup" role="group" aria-label="外观主题">
+                  <button type="button" class="seg-btn" data-theme-opt="auto">自动</button>
+                  <button type="button" class="seg-btn" data-theme-opt="light">浅色</button>
+                  <button type="button" class="seg-btn" data-theme-opt="dark">深色</button>
+                </div>
+              </div>
+              <label class="checkbox-row" for="normalizeChk">
+                <input type="checkbox" id="normalizeChk">
+                <span class="check-text">
+                  <span class="check-title">统一各片段音量</span>
+                  <span class="check-sub">适用于不同片段音量差异较大的情况。</span>
+                </span>
+              </label>
             </div>
+            <p class="hint" id="formatHint"></p>
+            <p class="hint" id="sizeEst"></p>
           </div>
-          <div class="opt-row opt-row-select" id="bitrateRow">
-            <label class="opt-label" for="bitrateSel">MP3 位率</label>
-            <select id="bitrateSel">
-              <option value="96">96 kbps · 编码较慢</option>
-              <option value="128" selected>128 kbps</option>
-              <option value="192">192 kbps</option>
-              <option value="256">256 kbps</option>
-              <option value="320">320 kbps</option>
-            </select>
-          </div>
-          <div class="opt-row">
-            <label class="opt-label" for="gapRange">片段间隔</label>
-            <input type="range" id="gapRange" min="0" max="3" step="0.1" value="0">
-            <output id="gapValue">0.0 秒</output>
-          </div>
-          <label class="checkbox-row" for="normalizeChk">
-            <input type="checkbox" id="normalizeChk">
-            <span>峰值归一化（统一各段音量，避免某段太轻）</span>
-          </label>
+        </details>
+        <p class="adv-foot">点击「合成一个文件」，等待处理完成。</p>
         </div>
-        <p class="hint" id="formatHint"></p>
-        <p class="hint" id="sizeEst"></p>
       </div>
     </section>
   </main>
@@ -145,6 +192,7 @@
       <span id="progressLabel">0%</span>
       <button type="button" class="btn tiny ghost" id="btnCancel">取消</button>
     </div>
+    <p class="hint" id="progressNote">合成过程中请勿关闭页面。</p>
   </div>
 
   <p id="status" role="status" aria-live="polite"></p>
@@ -154,8 +202,8 @@
     <div class="card-head">
       <span class="step-badge step-badge-done" aria-hidden="true">✓</span>
       <div class="card-head-text">
-        <h2>合并完成</h2>
-        <p class="card-desc">试听、保存到设备，或分享</p>
+        <h2>合成完成</h2>
+        <p class="card-desc">建议先试听，确认无误后保存或分享。</p>
       </div>
     </div>
     <div class="card-body">
@@ -166,20 +214,21 @@
         <input type="text" id="resultName" maxlength="80" autocomplete="off" spellcheck="false" aria-label="自定义保存文件名，不含扩展名" />
         <span class="name-ext" id="resultNameExt"></span>
       </div>
-      <p class="hint" id="nameHint">默认按当日日期命名；可改成自己需要的名称，扩展名自动添加。</p>
+      <p class="hint" id="nameHint">默认使用当天日期命名，可自行修改。文件扩展名会自动添加。</p>
       <div class="btn-row">
-        <button class="btn ghost" id="btnPlayResult" type="button">▶ 试听结果</button>
-        <button class="btn primary btn-lg" id="btnDownload" type="button">下载到设备</button>
-        <button class="btn ghost" id="btnShare" type="button">分享</button>
+        <button class="btn ghost btn-lg" id="btnPlayResult" type="button">🔊 试听</button>
+        <button class="btn primary btn-xl" id="btnDownload" type="button">保存到设备</button>
+        <button class="btn ghost btn-lg" id="btnShare" type="button">分享</button>
       </div>
-      <p class="hint" id="downloadHint">下载由浏览器保存到设备，可在「下载」目录找到后转发到微信。若点击后直接播放，请长按结果音频另存，或使用系统浏览器打开本页。</p>
+      <p class="hint" id="downloadHint">保存后，可在设备的下载文件夹中找到文件。iPhone 用户可在「文件」App 中查看。</p>
+      <p class="hint" id="wechatHint">如需通过微信发送，请在聊天窗口选择「＋」→「文件」，然后选择已保存的音频。</p>
       <!-- 保存到「文件」App：仅当检测到局域网下载服务（tools/serve.js）时显示。
            iOS 上系统播放器没有保存入口，走服务端直链 + Content-Disposition 才可靠 -->
       <div id="saveBox" hidden>
         <div class="btn-row">
-          <button class="btn ghost btn-lg" id="btnSaveFile" type="button">💾 生成保存链接</button>
+          <button class="btn ghost btn-lg" id="btnSaveFile" type="button">保存遇到问题？生成保存链接</button>
         </div>
-        <a class="btn primary btn-lg save-link" id="saveLink" href="#" target="_blank" rel="noopener" hidden>💾 点此保存（存到「文件」App）</a>
+        <a class="btn primary btn-lg save-link" id="saveLink" href="#" target="_blank" rel="noopener" hidden>点击这里保存到「文件」App</a>
         <p class="hint" id="saveHint"></p>
       </div>
     </div>
@@ -188,8 +237,11 @@
   <!-- 底部固定操作栏：唯一主操作，始终可见 -->
   <div class="action-bar" id="actionBar" hidden>
     <div class="action-inner">
-      <span class="action-summary" id="actionSummary"></span>
-      <button class="btn primary btn-lg btn-merge" id="btnMerge" type="button">合并</button>
+      <div class="action-text">
+        <p class="coach" id="coach">请先导入音频</p>
+        <span class="action-summary" id="actionSummary"></span>
+      </div>
+      <button class="btn primary btn-xl btn-merge" id="btnMerge" type="button">合成一个文件</button>
     </div>
   </div>
 

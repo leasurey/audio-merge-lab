@@ -150,6 +150,29 @@ test('peakNormalize: 增益受上限保护', () => {
   assert.ok(Math.abs(Core.pcmPeak(out) - 0.008) < 1e-6);
 });
 
+/* 逐段归一化：界面「统一各片段音量」的实际依据（V0.8.1） */
+test('segmentGain: 每段按自身峰值拉到同一目标', () => {
+  // 0.8 与 0.1 两段，目标 0.89 → 增益分别约 1.11 与 8（受上限 8 截断）
+  const gLoud = Core.segmentGain(0.8, 0.89, 8);
+  const gQuiet = Core.segmentGain(0.1, 0.89, 8);
+  assert.ok(Math.abs(0.8 * gLoud - 0.89) < 1e-6, '响段应被拉到 0.89');
+  assert.ok(Math.abs(0.1 * gQuiet - 0.8) < 1e-6, '轻段受 8 倍上限保护，应为 0.8');
+  assert.ok(gQuiet > gLoud * 5, '轻段增益必须显著大于响段，否则等于没统一');
+});
+
+test('segmentGain: 静音段不放大底噪', () => {
+  assert.strictEqual(Core.segmentGain(0, 0.89, 8), 1);
+  assert.strictEqual(Core.segmentGain(-0.2, 0.89, 8), 1);
+  assert.strictEqual(Core.segmentGain(NaN, 0.89, 8), 1);
+  assert.strictEqual(Core.segmentGain(Infinity, 0.89, 8), 1);
+});
+
+test('segmentGain: 已经很响的段会被压回目标', () => {
+  const g = Core.segmentGain(1.0, 0.89, 8);
+  assert.ok(Math.abs(1.0 * g - 0.89) < 1e-6);
+  assert.ok(g < 1, '超过目标的段应衰减而不是放大');
+});
+
 test('peakNormalize: 全静音不产生 NaN', () => {
   const pcm = { sampleRate: 44100, channels: [new Float32Array(10)] };
   const out = Core.peakNormalize(pcm, 0.89);

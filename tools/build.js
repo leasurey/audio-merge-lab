@@ -36,6 +36,8 @@ const aacdecSrc = read('src/vendor/aac-decoder.min.js');
 const aacdecB64 = Buffer.from(aacdecSrc, 'utf8').toString('base64');
 
 const inject = [
+  // 主题必须在样式表之前落定，否则首屏会闪一下错误配色
+  ['/*THEME*/', read('src/theme-init.js')],
   ['/*GUARD*/', read('src/boot-guard.js')],
   ['/*HINT*/', read('src/browser-hint.js')],
   ['/*VENDOR*/', read('src/vendor/lame.min.js')],
@@ -62,6 +64,7 @@ if (leftover.length > 0) {
  * 旧检查用 /<script/i 对 '</script>' 返回 false，等于完全没查；
  * 且只检查两个 vendor，自有源码与 CSS 原文也会被内联，必须一并覆盖。 */
 const inlinedSources = [
+  'src/theme-init.js',
   'src/boot-guard.js',
   'src/browser-hint.js',
   'src/vendor/lame.min.js',
@@ -99,7 +102,7 @@ html = html.replace('</head>', () =>
   '\n<!-- Audio Merge Lab · 第三方组件许可声明（随产物分发）\n' + noticeBlock + '\n-->\n</head>');
 // 兜底脚本必须保持纯 ES5：它们要在旧内核里执行（旧内核解析不了 app.js 的 ES2017 语法），
 // 而微信/QQ 内置浏览器恰好最可能使用旧内核，提示本身不能先倒下。
-for (const file of ['src/boot-guard.js', 'src/browser-hint.js']) {
+for (const file of ['src/theme-init.js', 'src/boot-guard.js', 'src/browser-hint.js']) {
   const src = read(file);
   // 覆盖更多 ES6+ 语法：class / for...of / 解构 / 展开 / async 等
   for (const bad of [/=>/, /\bconst\s/, /\blet\s/, /`/, /\bclass\s/, /\bfor\s*\([^)]*\bof\b/,
@@ -126,17 +129,19 @@ for (const seq of ['</style', '<script', '</script']) {
   if (docCss.toLowerCase().includes(seq)) throw new Error('src/doc.css 含 ' + seq);
   if (hintSrc.toLowerCase().includes(seq)) throw new Error('src/browser-hint.js 含 ' + seq);
 }
+const themeSrc = read('src/theme-init.js');
 for (const page of ['compat.html', 'guide.html', 'convert.html']) {
   const src = read(page);
-  for (const token of ['/*DOC*/', '/*HINT*/']) {
+  for (const token of ['/*THEME*/', '/*DOC*/', '/*HINT*/']) {
     if (!src.includes(token)) {
       throw new Error(page + ' 缺少 ' + token + ' 占位符');
     }
   }
   const out = src
+    .replace('/*THEME*/', () => themeSrc)
     .replace('/*DOC*/', () => docCss)
     .replace('/*HINT*/', () => hintSrc);
-  if (out.includes('/*DOC*/') || out.includes('/*HINT*/')) {
+  if (out.includes('/*THEME*/') || out.includes('/*DOC*/') || out.includes('/*HINT*/')) {
     throw new Error(page + ' 占位符替换不完整');
   }
   if (out.indexOf('\u0000') !== -1) throw new Error(page + ' 含 NUL 字节');
@@ -228,7 +233,7 @@ function iconPixel(size, opts) {
     const rad = opts.maskable ? 0.30 : 0.32;
     const d2 = (nx - cx) * (nx - cx) + (ny - cy) * (ny - cy);
     if (d2 > rad * rad) {
-      return opts.maskable ? [15, 17, 21, 255] : [23, 27, 34, 255];
+      return opts.maskable ? [0, 0, 0, 255] : [28, 28, 30, 255];
     }
     const scale = opts.maskable ? 0.72 : 1; // 换算进圆内的归一化坐标
     const X = (nx - cx) / (rad * scale);
@@ -237,10 +242,10 @@ function iconPixel(size, opts) {
     const bw = 0.15;
     for (let i = 0; i < bars.length; i++) {
       if (Math.abs(X - bars[i][0]) <= bw && Math.abs(Y) <= bars[i][1]) {
-        return [232, 235, 240, 255]; // 白条
+        return [255, 255, 255, 255]; // 波形条（纯白）
       }
     }
-    return [79, 140, 255, 255]; // #4f8cff
+    return [0, 122, 255, 255]; // #007AFF（--tint）
   };
 }
 

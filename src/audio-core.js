@@ -27,7 +27,7 @@
   'use strict';
 
   /** 版本唯一权威值（README / 界面页脚 / package.json 均以此为源） */
-  var APP_VERSION = '0.5.4';
+  var APP_VERSION = '0.8.2';
 
   var DEFAULTS = {
     targetSampleRate: 44100, // 统一输出采样率（Hz）
@@ -171,6 +171,21 @@
       out.push(dst);
     }
     return { sampleRate: pcm.sampleRate, channels: out };
+  }
+
+  /**
+   * 单段归一化增益：把这一段自身的峰值拉到 target，并受 maxGain 限制。
+   *
+   * 与 peakNormalize 的区别：后者按"整条输出"的峰值算**一个**增益，
+   * 只保证不削波，段与段之间原有的音量差会原样保留（响的照样响、轻的照样轻）；
+   * 这里逐段计算，才能实现界面上「统一各片段音量」的承诺。
+   * 静音段（peak ≤ 0 / 非数）返回 1，避免把底噪整体抬起来。
+   */
+  function segmentGain(peak, target, maxGain) {
+    target = typeof target === 'number' ? target : DEFAULTS.normalizeTarget;
+    maxGain = typeof maxGain === 'number' ? maxGain : DEFAULTS.maxNormalizeGain;
+    if (!(peak > 0) || !isFinite(peak)) return 1;
+    return Math.min(target / peak, maxGain);
   }
 
   /* ------------------------------------------------------------------ *
@@ -1607,6 +1622,7 @@
     conformPcm: conformPcm,
     concatSegments: concatSegments,
     peakNormalize: peakNormalize,
+    segmentGain: segmentGain,
     pcmPeak: pcmPeak,
     pcmDurationSec: pcmDurationSec,
     pickTargetRate: pickTargetRate,
