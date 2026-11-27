@@ -621,4 +621,59 @@ test('三态主题：data-theme + 持久化 + 首屏前置脚本', () => {
     '样式表不应再依赖媒体查询判色（强制主题会失效）');
 });
 
+/* ---------- 13. 导入性能（V0.8.3） ---------- */
+test('导入性能：WAV 头时长、两路解码、渲染合并与解码器串行', () => {
+  const core = read('src/audio-core.js');
+  assert.ok(core.includes('function wavDurationSec('), '核心层缺少 WAV 头时长推算');
+  assert.ok(app.includes('AudioCore.wavDurationSec(headBytes'), 'WAV 应直接用文件头算时长');
+  assert.ok(app.includes('var DECODE_MAX = 2;'), '解码应允许两路并发');
+  assert.ok(app.includes('var DECODE_PCM_BUDGET'), '并发必须有内存预算');
+  assert.ok(app.includes('function estimateDecodeBytes('), '缺少解码内存估算');
+  assert.ok(app.includes('function scheduleListRender('), '缺少列表渲染合并');
+  assert.ok(app.includes('function withWasmLock('), '内置解码器必须串行排队');
+  assert.ok(!app.includes('decodeRunning'), '旧的串行标志应移除');
+  assert.ok(app.includes('var a = new Audio();'), '时长探测必须用独立元素，否则并发串台');
+});
+
+/* ---------- 14. V0.8.3 复审修补 ---------- */
+test('复审修补：延迟渲染不得清掉成品、AAC 解码器按 ASC 分键、校正时长按帧数算', () => {
+  /* ① scheduleListRender 的 80ms 延迟重建，若在合成结束后才执行，
+   *    会走 renderList() → hideResult()，把刚生成的成品整块清掉
+   *    （实测每次「再次合成」必现）。同步重建必须撤销排队的那一次。 */
+  const rlStart = app.indexOf('function renderList(keepResult)');
+  const rlEnd = app.indexOf('function segMetaText(');
+  assert.ok(rlStart > 0 && rlEnd > rlStart, '找不到 renderList 函数体');
+  const renderListBody = app.slice(rlStart, rlEnd);
+  assert.ok(/if \(segDrag\) \{ pendingRender = true; return; \}/.test(renderListBody),
+    '拖拽期间的推迟渲染不能被破坏');
+  const dragIdx = renderListBody.indexOf('pendingRender = true; return;');
+  const cancelIdx = renderListBody.indexOf('clearTimeout(listRenderTimer)');
+  assert.ok(cancelIdx > dragIdx, '同步重建必须在拖拽提前返回之后撤销排队渲染');
+  assert.ok(renderListBody.indexOf('listRenderDirty = false;') > dragIdx,
+    '同步重建必须同时清掉脏标记');
+
+  /* ② faad2 实例的 ASC 在构造时固定：绑定 ASC 的实例不能解 ADTS，
+   *    未绑定 ASC 的实例解 MP4 裸帧会错。缓存必须按 ASC 分键。 */
+  assert.ok(app.includes('function ascCacheKey('), '缺少 ASC 缓存键函数');
+  assert.ok(app.includes('aacDecoders.has(key)'), 'AAC 解码器必须按 ASC 复用');
+  assert.ok(!app.includes('if (aacDecoderPromise) return aacDecoderPromise;'),
+    '不得再用单一实例缓存覆盖所有 AAC 配置');
+  assert.ok(app.includes('aacDecoderOrder') && app.includes('AAC_DECODER_CACHE'),
+    '多配置缓存必须有上限（wasm 实例不自动回收）');
+
+  /* ③ 采样率校正后时长 = 帧数 ÷ 新采样率；比例写反会让校正过的片段被报短。 */
+  assert.ok(app.includes('declaredDur * (audioBuf.sampleRate / decRate)'),
+    '校正后的时长必须按 原率/新率 换算');
+  assert.ok(!app.includes('declaredDur * (decRate / audioBuf.sampleRate)'),
+    '旧的反向比例不得回流');
+
+  /* ④ pcm 被释放后采样率不能丢，否则合计/体积显示会与实际产物不符。 */
+  assert.ok(app.includes('else if (s.sampleRate > 0) rates.push(s.sampleRate);'),
+    'estimateTargetRate 必须回退到解码时记录的采样率');
+
+  /* ⑤ 逐行复制也要受 MAX_SEGMENTS 约束。 */
+  const copyBody = app.slice(app.indexOf('function copySegment('), app.indexOf('/** 整体复制'));
+  assert.ok(/MAX_SEGMENTS/.test(copyBody), '单段复制必须有段数上限');
+});
+
 console.log('[ui/build] 全部通过：' + passed + ' 项检查');

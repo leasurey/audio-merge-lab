@@ -42,8 +42,17 @@
   var segDrag = null; // {id, li, pointerId}
   var pendingRender = false; // 拖拽期间被推迟的列表重建
 
-  var decodeQueue = [];    // 待解码片段队列（顺序执行，控制内存峰值）
-  var decodeRunning = false;
+  /* 解码队列：最多两路并发。decodeAudioData 的等待时间占导入耗时的大头，
+   * 串行执行时解码器在等 I/O 与元数据，CPU 是空闲的；但 PCM 与 AudioBuffer
+   * 常驻内存，长时间录音并行两路会抬高峰值，因此用"预计解码字节"限流，
+   * 超预算的片段仍按原顺序独占解码。 */
+  var decodeQueue = [];
+  var decodeActive = 0;
+  var decodePcmInFlight = 0;
+  var DECODE_MAX = 2;
+  var DECODE_PCM_BUDGET = 192 * 1024 * 1024; // 预计峰值上限（含 AudioBuffer + PCM）
+  var listRenderTimer = null;               // 批量解码时合并列表重建
+  var listRenderDirty = false;
   var warmStarted = false; // 音频管线预热只做一次
 
   // 上传通道：双入口（分享按钮 / 保存链接按钮）共用一把锁，且必须可超时、可取消
@@ -630,12 +639,12 @@
    * duration 可作为基准：两者偏差超过 3% 就按比例校正有效采样率。
    * 返回 null 表示拿不到（webm 无时长头、加载超时），此时不做校正。
    */
-  var probeAudioEl = null;
   function probeMediaDuration(blob) {
     return new Promise(function (resolve) {
       try {
-        if (!probeAudioEl) probeAudioEl = new Audio();
-        var a = probeAudioEl;
+        /* 每次探测用独立元素：并发导入时可能同时探测两个文件，
+         * 共用同一个 <audio> 会互相覆盖 onloadedmetadata，拿到对方的时长。 */
+        var a = new Audio();
         var done = false;
         var url = URL.createObjectURL(blob);
         var finish = function (v) {
@@ -738,6 +747,12 @@
     }
     var seg = state.segments.find(function (s) { return s.id === id; });
     if (!seg) return;
+    /* 与「整体复制」共用同一上限：逐行点"复制"同样能无限增长列表，
+     * 500 段之后每次重绘都要为几千个节点做布局，标签页会直接卡死。 */
+    if (state.segments.length >= MAX_SEGMENTS) {
+      refuse('已达到 ' + MAX_SEGMENTS + ' 个片段上限。可以先合成现有片段，再重新导入合成后的文件');
+      return;
+    }
     var copy = makeSegmentCopy(seg, seg.name + ' 副本');
     state.segments.push(copy);
     if (copy.released) {
@@ -854,7 +869,13 @@
 
   function estimateTargetRate() {
     var rates = [];
-    state.segments.forEach(function (s) { if (s.pcm) rates.push(s.pcm.sampleRate); });
+    state.segments.forEach(function (s) {
+      if (s.pcm) rates.push(s.pcm.sampleRate);
+      // 流式合并会逐段释放 pcm，但解码时记录的 sampleRate 仍在：合并后列表
+      // 若只剩 pcm=null 的片段，旧实现会退回 44100，把"合计/体积/采样率"
+      // 显示成与实际产物（48kHz）不符的数字，且再合成一次又会变回来。
+      else if (s.sampleRate > 0) rates.push(s.sampleRate);
+    });
     return AudioCore.pickTargetRate(rates);
   }
 
@@ -903,18 +924,56 @@
     pumpQueue();
   }
 
-  function pumpQueue() {
-    if (decodeRunning) return;
-    var seg = decodeQueue.shift();
-    if (!seg) return;
-    decodeRunning = true;
+  /**
+   * 估算一个片段解码后的内存峰值（AudioBuffer + 转出的 Float32 PCM 各一份）。
+   *
+   * 倍数取"文件大小 → 解码后常驻字节"的经验值：WAV 约 4–8 倍，
+   * 压缩音频随码率变化很大（128kbps 约 48 倍，320kbps 约 19 倍），取 24 倍作为
+   * 中位估计。AAC / MP4 走主线程 WASM 解码，两路并行不会更快（只是把同一颗
+   * CPU 切片），因此直接标记为"独占"，避免白白抬高峰值。
+   */
+  function estimateDecodeBytes(seg) {
+    var size = seg && seg.blob && seg.blob.size ? seg.blob.size : 0;
+    var name = (seg && seg.name) || '';
+    var type = (seg && seg.blob && seg.blob.type) || '';
+    if (/\.(m4a|mp4|mov|aac)$/i.test(name) || /mp4|m4a|aac/i.test(type)) {
+      return 2 * 1024 * 1024 * 1024;
+    }
+    var isWav = /\.wav$/i.test(name) || /wav/i.test(type);
+    return Math.round(size * (isWav ? 6 : 24));
+  }
+
+  /**
+   * 批量解码时把列表重建合并到一次（最多约 12 次/秒）。
+   * 每解完一段就整表重建是 O(n²) 的 DOM 工作：20 个文件要重建 20 次，
+   * 实测布局耗时占总导入时间的一成以上。
+   */
+  function scheduleListRender() {
+    listRenderDirty = true;
+    if (listRenderTimer) return;
+    listRenderTimer = setTimeout(function () {
+      listRenderTimer = null;
+      if (!listRenderDirty) return;
+      listRenderDirty = false;
+      renderList();
+    }, 80);
+  }
+
+  function flushListRender() {
+    if (listRenderTimer) { clearTimeout(listRenderTimer); listRenderTimer = null; }
+    if (!listRenderDirty) return;
+    listRenderDirty = false;
+    renderList();
+  }
+
+  function startDecode(seg) {
+    decodeActive++;
+    decodePcmInFlight += estimateDecodeBytes(seg);
     decodeSegment(seg).then(function () {
-      decodeRunning = false;
-      pumpQueue();
+      finishDecode(seg);
     }).catch(function (err) {
       // decodeSegment 内部已尽力处理常见失败；这里兜住意外 rejection，
-      // 否则 decodeRunning 永远为 true，后续导入的片段再也不会解码。
-      decodeRunning = false;
+      // 否则计数永远不归还，后续导入的片段再也不会解码。
       if (!seg.removed) {
         seg.decoding = false;
         seg.failed = true;
@@ -922,8 +981,28 @@
         setStatus(seg.errorMsg, true);
       }
       renderList(true);
-      pumpQueue();
+      finishDecode(seg);
     });
+  }
+
+  function finishDecode(seg) {
+    decodeActive = Math.max(0, decodeActive - 1);
+    decodePcmInFlight = Math.max(0, decodePcmInFlight - estimateDecodeBytes(seg));
+    pumpQueue();
+  }
+
+  function pumpQueue() {
+    while (decodeQueue.length) {
+      var next = decodeQueue[0];
+      if (decodeActive > 0) {
+        if (decodeActive >= DECODE_MAX) break;
+        // 第二路只在内存预算内开启；大文件保持独占，避免峰值翻倍
+        if (decodePcmInFlight + estimateDecodeBytes(next) > DECODE_PCM_BUDGET) break;
+      }
+      decodeQueue.shift();
+      startDecode(next);
+    }
+    if (decodeActive === 0 && !decodeQueue.length) flushListRender();
   }
 
   /* ---------------- 解码降级链（V0.3.2） ----------------
@@ -969,7 +1048,6 @@
     return mp3DecoderPromise;
   }
 
-  var aacDecoderPromise = null;
   function loadAacDecoderModule() {
     if (window['aac-decoder']) return;
     var b64 = window.__AACDEC_B64;
@@ -989,24 +1067,57 @@
    * @param {Uint8Array|null} asc AudioSpecificConfig（MP4 esds 里提取）；
    *        null = ADTS 裸流模式（由解码器自行识别）
    */
+  /* ⚠️ ASC 是构造时写死进 faad2 实例的，实例不可跨配置复用：
+   *   · 绑定 ASC 的实例调 decodeFile() 会被库直接拒绝（ADTS 路径）；
+   *   · 未绑定 ASC 的实例解 MP4 裸帧只能靠猜，采样率/声道数会错。
+   * 因此缓存必须按 ASC 分键。只缓存一个实例时，第二个采样率或声道数不同的
+   * AAC 文件会按上一个文件的配置解码——时长与音高都不对且不报错（例如 48 kHz
+   * 素材按 44.1 kHz 解，整段慢 8.8%）；先解过 MP4 再导入 .aac 裸流则必然失败。
+   * 解码本身由 withWasmLock 串行，换实例时不会有别的调用正在使用它。 */
+  var aacDecoders = new Map(); // ASC 键 → Promise<decoder>
+  var aacDecoderOrder = [];    // 淘汰顺序（FIFO）
+  var AAC_DECODER_CACHE = 4;   // 上限：常见素材的不同 ASC 配置通常只有两三种
+
+  /** ASC 字节 → 缓存键；null/空 = ADTS 裸流模式 */
+  function ascCacheKey(asc) {
+    if (!asc || !asc.length) return 'adts';
+    var s = 'asc:';
+    for (var i = 0; i < asc.length; i++) {
+      s += (asc[i] < 16 ? '0' : '') + asc[i].toString(16);
+    }
+    return s;
+  }
+
   function getAacDecoder(asc) {
-    if (aacDecoderPromise) return aacDecoderPromise;
+    var key = ascCacheKey(asc);
+    if (aacDecoders.has(key)) return aacDecoders.get(key);
+    var promise;
     try {
       loadAacDecoderModule();
+      var lib = window['aac-decoder'];
+      if (!lib || typeof lib.AACDecoder !== 'function') {
+        throw new Error('内置 AAC 解码器未加载');
+      }
+      var dec = asc
+        ? new lib.AACDecoder({ audioSpecificConfig: asc })
+        : new lib.AACDecoder();
+      promise = dec.ready.then(function () { return dec; });
     } catch (e) {
-      aacDecoderPromise = Promise.reject(e);
-      return aacDecoderPromise;
+      promise = Promise.reject(e);
     }
-    var lib = window['aac-decoder'];
-    if (!lib || typeof lib.AACDecoder !== 'function') {
-      aacDecoderPromise = Promise.reject(new Error('内置 AAC 解码器未加载'));
-      return aacDecoderPromise;
+    aacDecoders.set(key, promise);
+    aacDecoderOrder.push(key);
+    // 超出上限淘汰最早的一例；wasm 实例不会自动回收，必须显式 free
+    while (aacDecoderOrder.length > AAC_DECODER_CACHE) {
+      var oldKey = aacDecoderOrder.shift();
+      if (oldKey === key || !aacDecoders.has(oldKey)) continue;
+      var oldPromise = aacDecoders.get(oldKey);
+      aacDecoders.delete(oldKey);
+      oldPromise.then(function (oldDec) {
+        try { oldDec.free(); } catch (e) { /* 已释放或不支持，忽略 */ }
+      }, function () { /* 本来就没建起来，无需释放 */ });
     }
-    var dec = asc
-      ? new lib.AACDecoder({ audioSpecificConfig: asc })
-      : new lib.AACDecoder();
-    aacDecoderPromise = dec.ready.then(function () { return dec; });
-    return aacDecoderPromise;
+    return promise;
   }
 
   /**
@@ -1023,33 +1134,47 @@
       ex = AudioCore.mp4ExtractAac(bytes);
       if (!ex) return null;
     }
-    var dec = await getAacDecoder(adts ? null : ex.asc);
-    var out = adts ? await dec.decodeFile(bytes) : await dec.decodeFrames(ex.frames);
-    if (!out || !out.samplesDecoded || !out.channelData || !out.channelData.length) {
-      throw new Error('内置 AAC 解码器未产出音频数据');
-    }
-    if ((out.errors || []).length) {
-      console.warn('内置 AAC 解码器报了 ' + out.errors.length + ' 个非致命错误');
-    }
-    return {
-      pcm: { sampleRate: out.sampleRate, channels: out.channelData },
-      decoder: 'wasm-faad2'
-    };
+    return withWasmLock(async function () {
+      var dec = await getAacDecoder(adts ? null : ex.asc);
+      var out = adts ? await dec.decodeFile(bytes) : await dec.decodeFrames(ex.frames);
+      if (!out || !out.samplesDecoded || !out.channelData || !out.channelData.length) {
+        throw new Error('内置 AAC 解码器未产出音频数据');
+      }
+      if ((out.errors || []).length) {
+        console.warn('内置 AAC 解码器报了 ' + out.errors.length + ' 个非致命错误');
+      }
+      return {
+        pcm: { sampleRate: out.sampleRate, channels: out.channelData },
+        decoder: 'wasm-faad2'
+      };
+    });
   }
 
   /** 用内置 mpg123 解码一段裸 MPEG 流（来源可能是容器内提取出的 MP3 切片） */
+  /* 内置解码器（faad2 / mpg123）都是单实例，decode 调用会改写实例内部状态。
+   * 允许两路导入并发后，必须把"用内置解码器"的段落串起来，否则两个文件
+   * 会互相污染输出。排队只影响内置路径；平台 decodeAudioData 不受影响。 */
+  var wasmChain = Promise.resolve();
+  function withWasmLock(fn) {
+    var run = wasmChain.then(fn, fn);
+    wasmChain = run.then(function () {}, function () {});
+    return run;
+  }
+
   async function decodeMpegStream(bytes) {
-    var dec = await getMp3Decoder();
-    var out = await dec.decode(bytes);
-    if (!out || !out.samplesDecoded || !out.channelData || !out.channelData.length) {
-      throw new Error('内置 MP3 解码器未产出音频数据');
-    }
-    // mpg123 会把单声道上混为双声道；channelData 是每次 decode 新分配的
-    // Float32Array（非 wasm 堆视图），可直接作为 PCM 声道持有
-    return {
-      pcm: { sampleRate: out.sampleRate, channels: out.channelData },
-      decoder: 'mpg123'
-    };
+    return withWasmLock(async function () {
+      var dec = await getMp3Decoder();
+      var out = await dec.decode(bytes);
+      if (!out || !out.samplesDecoded || !out.channelData || !out.channelData.length) {
+        throw new Error('内置 MP3 解码器未产出音频数据');
+      }
+      // mpg123 会把单声道上混为双声道；channelData 是每次 decode 新分配的
+      // Float32Array（非 wasm 堆视图），可直接作为 PCM 声道持有
+      return {
+        pcm: { sampleRate: out.sampleRate, channels: out.channelData },
+        decoder: 'mpg123'
+      };
+    });
   }
 
   /**
@@ -1149,10 +1274,22 @@
          * 那几秒误判成丢帧，进而按比例校正采样率，听感就是整段变调。
          * 此刻 buf 尚未被 decodeAudioData detach，可直接在其上建视图读取。 */
         var sniffDur = AudioCore.sniffFormat(headBytes);
-        if (sniffDur.container === 'mp4') {
+        if (sniffDur.container === 'wav') {
+          /* WAV 的 data 长度与 byteRate 都在头里：直接算，精确且无需等媒体元素。
+           * 实测每个文件省 10–15ms，顺序导入多个文件时是可见的等待。 */
+          var wavDur = AudioCore.wavDurationSec(headBytes, seg.blob.size);
+          if (wavDur > 0) trueDur = wavDur;
+        } else if (sniffDur.container === 'mp4') {
           try {
             var trackDur = AudioCore.mp4AudioTrackDuration(new Uint8Array(buf));
-            if (trackDur && isFinite(trackDur) && trackDur > 0) trueDur = trackDur;
+            /* 下限保护：分片 MP4（MediaRecorder 直接产出的 fMP4）里 mdhd 往往只
+             * 记录单个分片的时长（实测 3 秒的录音读到 0.045 秒）。把它当基准会把
+             * 正常音频按比例"加速"成几十万赫兹的假采样率，听感是整段变调。
+             * 用文件体积能容纳的最短时长做下限：低于它说明这个值不可信。 */
+            var minPlausible = seg.blob.size ? (seg.blob.size * 8 / 512000) : 0;
+            if (trackDur && isFinite(trackDur) && trackDur > 0 && trackDur >= minPlausible) {
+              trueDur = trackDur;
+            }
           } catch (eDur) { /* 结构不支持 → 回退到媒体时长 */ }
         }
         if (!trueDur) {
@@ -1311,7 +1448,12 @@
         seg.decodeFixNote = decFix;
         seg.released = false;      // 复制片段自己解完后必须清标记，否则下次合并又全量重解一遍
         seg.warn = shortWarning; // 极短音频保留但给出试听警示；正常结果为 null
-        seg.duration = usedWasm ? declaredDur : declaredDur * (decRate / audioBuf.sampleRate);
+        /* 时长必须以「帧数 ÷ 实际采用的采样率」为准：校正后的 PCM 帧数没变，
+         * 只有采样率被改小，播放时间按 原率 ÷ 新率 放大（declaredDur × 原率 ÷ 新率）。
+         * 旧写法把比例写反了（新率 ÷ 原率），校正过的片段会被报成更短的时间：
+         * 列表合计、体积估算与剪切上限全部按这个值走，成品却按真实帧数输出，
+         * 正好破坏"看到多少就是合成出多少"的约定。 */
+        seg.duration = usedWasm ? declaredDur : declaredDur * (audioBuf.sampleRate / decRate);
         seg.sampleRate = decRate;
         seg.channels = audioBuf.numberOfChannels;
         seg.decodeAttempts = attemptDurs;
@@ -1321,8 +1463,8 @@
           (decFix ? '（速度已校正）' : ''));
         seg.decoding = false;
         if (seg.removed) return; // 解码期间被删除：不再渲染/汇报幽灵片段
-        renderList();
-        var rest = decodeQueue.length;
+        scheduleListRender();
+        var rest = decodeQueue.length + Math.max(0, decodeActive - 1);
         reportDecodeStatus(seg, '已读取「' + seg.name + '」（' + fmtTime(seg.duration) + '）' +
           (rest > 0 ? '，队列还剩 ' + rest + ' 个' : '') +
           '。当前共 ' + state.segments.length + ' 段，合计 ' + fmtTime(totalDuration()));
@@ -1387,7 +1529,7 @@
           : fb.decoder === 'wasm-faad2' ? 'AAC'
           : fb.decoder === 'mpg123-embedded' ? '容器内 MP3 切片' : 'WAV');
         if (seg.removed) return;
-        renderList();
+        scheduleListRender();
         if (fb.embedded) {
           reportDecodeStatus(seg, '「' + seg.name + '」容器与内部编码不一致（识别为 ' +
             (info.label || '未知容器') + '，内部含 MP3 数据），已自动提取 ' +
@@ -1686,6 +1828,12 @@
     // 异步回调重建列表，segDrag.li 会指向游离节点，出现重复行或拖拽失效。
     // 推迟到 endDrag 之后补渲染；副作用（估算/按钮状态）仍然立即执行。
     if (segDrag) { pendingRender = true; return; }
+    /* 本次同步重建已经包含了所有待渲染的改动，必须撤掉排队的延迟重建。
+     * 否则它会晚 80ms 再执行一次 renderList()，而那时如果合成已经结束，
+     * hideResult() 会把刚生成的成品整块清掉——表现为"按钮点了、状态写着合成完成，
+     * 结果区却空白"，且每次「再次合成」必现（复解码后必有一次排队重建）。 */
+    if (listRenderTimer) { clearTimeout(listRenderTimer); listRenderTimer = null; }
+    listRenderDirty = false;
     clearCoachFlash();
     if (!keepResult) hideResult();
     updateActionBar();

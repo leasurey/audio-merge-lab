@@ -27,7 +27,7 @@
   'use strict';
 
   /** 版本唯一权威值（README / 界面页脚 / package.json 均以此为源） */
-  var APP_VERSION = '0.8.2';
+  var APP_VERSION = '0.8.3';
 
   var DEFAULTS = {
     targetSampleRate: 44100, // 统一输出采样率（Hz）
@@ -881,6 +881,70 @@
   }
 
   /**
+   * 只读文件头推算 WAV 时长（秒），失败返回 0。
+   *
+   * 用途：导入时判断"解出时长是否偏短"需要基准时长。走 <audio> 的
+   * loadedmetadata 要为每个文件建一次媒体加载（实测约 10–15ms/文件，
+   * 顺序导入时是纯等待）。WAV 的 data 块长度与 byteRate 都在头里，
+   * 直接算即可，既精确又不用等媒体元素。
+   *
+   * @param {Uint8Array} bytes 文件头（至少 44 字节；含 fmt 与 data 块头）
+   * @param {number} fileSize 完整文件字节数，用于识别截断/流式（0xFFFFFFFF）长度
+   * @returns {number} 秒；0 = 无法确定（调用方回退到媒体探测）
+   */
+  function wavDurationSec(bytes, fileSize) {
+    if (!bytes || bytes.length < 44) return 0;
+    function u16(off) { return bytes[off] | (bytes[off + 1] << 8); }
+    function u32(off) {
+      return (bytes[off] | (bytes[off + 1] << 8) | (bytes[off + 2] << 16) | (bytes[off + 3] << 24)) >>> 0;
+    }
+    function str(off, len) {
+      var s = '';
+      for (var i = 0; i < len; i++) s += String.fromCharCode(bytes[off + i]);
+      return s;
+    }
+    if (str(0, 4) !== 'RIFF' || str(8, 4) !== 'WAVE') return 0;
+    var pos = 12, fmt = null, dataOff = -1, dataLen = 0;
+    while (pos + 8 <= bytes.length) {
+      var id = str(pos, 4);
+      var size = u32(pos + 4);
+      var body = pos + 8;
+      if (id === 'fmt ' && size >= 16) {
+        var af = u16(body);
+        if (af === 0xFFFE && size >= 40) af = u16(body + 24);
+        fmt = {
+          af: af,
+          byteRate: u32(body + 8),
+          numChannels: u16(body + 2),
+          sampleRate: u32(body + 4),
+          bitsPerSample: u16(body + 14)
+        };
+      } else if (id === 'data') {
+        dataOff = body;
+        dataLen = size;
+        if (fmt) break;
+      }
+      pos = body + size + (size & 1);
+    }
+    // 只对未压缩 PCM / IEEE float 下结论；压缩 WAV 交给内置解析器判断
+    if (!fmt || dataOff < 0 || !(fmt.byteRate > 0)) return 0;
+    if (fmt.af !== 1 && fmt.af !== 3) return 0;
+    /* 头必须自洽才会被采信：byteRate 应等于 声道数 × 每样本字节 × 采样率。
+     * 换过声道数或重采样后忘记更新 byteRate 的文件并不罕见，此时头里两个值互相
+     * 矛盾、无法判断哪个是错的。若仍按 byteRate 算，得到的"基准时长"会把一份
+     * 完好的 WAV 判成"解码丢帧"，进而按比例校正采样率——听感是整段变调。
+     * 返回 0 表示无法确定，调用方回退到 <audio> 元数据（V0.8.2 的既有路径）。 */
+    var derived = fmt.numChannels * (fmt.bitsPerSample / 8) * fmt.sampleRate;
+    if (!(derived > 0) || Math.abs(fmt.byteRate - derived) / derived > 0.01) return 0;
+    var avail = (typeof fileSize === 'number' && fileSize > dataOff) ? fileSize - dataOff : dataLen;
+    if (!(avail > 0)) return 0;
+    // dataLen 可能是 0xFFFFFFFF（流式写入）或大于实际文件（截断），取较小者
+    var n = dataLen > 0 ? Math.min(dataLen, avail) : avail;
+    var sec = n / fmt.byteRate;
+    return isFinite(sec) && sec > 0 ? sec : 0;
+  }
+
+  /**
    * 手动解析 WAV（RIFF/WAVE）——平台解码器失败时的兜底。
    * 支持 PCM 8/16/24/32bit 与 IEEE float 32/64bit，容忍未知块、乱序块与奇数长度块。
    * @param {Uint8Array} bytes
@@ -1634,6 +1698,7 @@
     segmentPeakAfterFade: segmentPeakAfterFade,
     planMerge: planMerge,
     sniffFormat: sniffFormat,
+    wavDurationSec: wavDurationSec,
     mp4ExtractAac: mp4ExtractAac,
     mp4AudioTrackDuration: mp4AudioTrackDuration,
     mp3ExtractStream: mp3ExtractStream,

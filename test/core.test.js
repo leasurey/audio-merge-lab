@@ -1273,4 +1273,72 @@ test('mp4ExtractAac: 多字节描述符长度（80 80 80 XX）+ 多条目 stsc',
   }
 });
 
+/* ---------- wavDurationSec：导入时省掉 <audio> 元数据探测（V0.8.3） ---------- */
+function sineWav(sec, rate) {
+  rate = rate || 44100;
+  const n = Math.floor(sec * rate);
+  const ch = new Float32Array(n);
+  for (let i = 0; i < n; i++) ch[i] = Math.sin(2 * Math.PI * 440 * i / rate) * 0.25;
+  return Core.encodeWav({ sampleRate: rate, channels: [ch] }, 16);
+}
+
+test('wavDurationSec: 16bit 单声道时长精确', () => {
+  const wav = sineWav(2);
+  const d = Core.wavDurationSec(wav, wav.length);
+  assert.ok(Math.abs(d - 2) < 0.001, '应约为 2 秒，实际 ' + d);
+});
+
+test('wavDurationSec: 文件被截断时按实际体积收敛', () => {
+  const wav = sineWav(2);
+  const cut = wav.length - Math.floor(wav.length / 2);
+  const d = Core.wavDurationSec(wav, cut);
+  assert.ok(d > 0.9 && d < 1.1, '应约为 1 秒，实际 ' + d);
+});
+
+test('wavDurationSec: 流式写入的 0xFFFFFFFF 长度按文件体积算', () => {
+  const wav = sineWav(1);
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  view.setUint32(40, 0xFFFFFFFF, true);
+  const d = Core.wavDurationSec(wav, wav.length);
+  assert.ok(Math.abs(d - 1) < 0.01, '应约为 1 秒，实际 ' + d);
+});
+
+test('wavDurationSec: 压缩 WAV / 非 WAV 返回 0（交给原路径判断）', () => {
+  const wav = sineWav(1);
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  view.setUint16(20, 0x0055, true); // MPEG-in-WAV
+  assert.strictEqual(Core.wavDurationSec(wav, wav.length), 0);
+  assert.strictEqual(Core.wavDurationSec(new Uint8Array(64), 64), 0);
+  assert.strictEqual(Core.wavDurationSec(null, 0), 0);
+});
+
+test('wavDurationSec: 只有 44 字节头也能算出时长', () => {
+  const wav = sineWav(3);
+  const head = wav.slice(0, 44);
+  const d = Core.wavDurationSec(head, wav.length);
+  assert.ok(Math.abs(d - 3) < 0.01, '应约为 3 秒，实际 ' + d);
+});
+
+test('wavDurationSec: byteRate 与声道/位深/采样率矛盾时返回 0（交回媒体探测）', () => {
+  /* 换过声道数、重采样后忘记更新 byteRate 的文件并不罕见。此时头里两个值互相
+   * 矛盾，按 byteRate 算出的"基准时长"会把完好文件判成解码丢帧，进而触发
+   * 采样率校正（整段变调）。因此必须拒绝下结论。 */
+  const wav = sineWav(2); // 44.1k 单声道 16bit：byteRate 应为 88200
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  assert.strictEqual(view.getUint32(28, true), 88200, '前置条件：基准文件的 byteRate');
+  view.setUint32(28, 176400, true); // 谎报成双声道
+  assert.strictEqual(Core.wavDurationSec(wav, wav.length), 0, '矛盾的头不得给出时长');
+
+  view.setUint32(28, 0, true);
+  assert.strictEqual(Core.wavDurationSec(wav, wav.length), 0, 'byteRate 为 0 同样不得采信');
+});
+
+test('wavDurationSec: 立体声 48k 24bit 的一致头仍能正常计算', () => {
+  const n = 4800;
+  const pcm = { sampleRate: 48000, channels: [new Float32Array(n), new Float32Array(n)] };
+  const wav = Core.encodeWav(pcm, 24);
+  const d = Core.wavDurationSec(wav, wav.length);
+  assert.ok(Math.abs(d - 0.1) < 0.002, '应约为 0.1 秒，实际 ' + d);
+});
+
 console.log('[audio-core] 全部通过：' + passed + ' 项测试');
