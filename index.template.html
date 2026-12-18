@@ -104,8 +104,14 @@
         <button class="tool-tile" id="btnShuffle" type="button">
           <b>随机排序</b><span>随机调整顺序</span>
         </button>
+        <button class="tool-tile" id="btnFill40" type="button">
+          <b>补够 40 分钟</b><span>末段使用完整原文件</span>
+        </button>
+        <button class="tool-tile" id="btnFill60" type="button">
+          <b>补够 60 分钟</b><span>末段使用完整原文件</span>
+        </button>
       </div>
-      <p class="tip-line tip-line-tight">重复操作可以叠加。</p>
+      <p class="tip-line tip-line-tight">重复操作可以叠加；「补够」按当前顺序补到目标时长，最后一段使用完整原文件收尾。</p>
 
       <div class="card-body card-body-flush">
         <!-- 按钮直接写中文，不靠图标猜；拖动把手单独说明 -->
@@ -166,7 +172,7 @@
                 </div>
               </div>
               <label class="checkbox-row" for="normalizeChk">
-                <input type="checkbox" id="normalizeChk">
+                <input type="checkbox" id="normalizeChk" checked>
                 <span class="check-text">
                   <span class="check-title">统一各片段音量</span>
                   <span class="check-sub">适用于不同片段音量差异较大的情况。</span>

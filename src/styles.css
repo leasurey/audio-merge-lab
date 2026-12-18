@@ -968,8 +968,11 @@ footer a:hover { color: var(--tint); text-decoration: underline; }
 @media (min-width: 560px) {
   .btn-row { flex-direction: row; flex-wrap: wrap; }
   .btn-row .btn { width: auto; flex: 1 1 200px; min-width: 0; }
-  .card-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  #btnShuffle { grid-column: auto; }
+  /* 宽屏排成两行：上排三个重复/排序（各占 2/6），下排两个补够（各占 3/6）。
+     窄屏仍按 2 列；随机排序独占一行、补够两个并排。 */
+  .card-tools { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  #btnDup5, #btnDup10, #btnShuffle { grid-column: span 2; }
+  #btnFill40, #btnFill60 { grid-column: span 3; }
   /* 宽屏：四个按钮跟文件名同一行靠右，行高从 116px 收到 60px 左右 */
   li.seg {
     grid-template-columns: 30px minmax(0, 1fr) auto;

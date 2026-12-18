@@ -76,6 +76,8 @@ const FALLBACK_FILES = [
   'docs/palette/v080/light-android-list.png', 'docs/palette/v080/dark-android-list.png',
   'docs/palette/v082/light-390.png', 'docs/palette/v082/dark-390.png',
   'docs/palette/v082/light-360.png', 'docs/palette/v082/dark-360.png',
+  'docs/palette/v100/360-light-tools.png', 'docs/palette/v100/390-light-filled40.png',
+  'docs/palette/v100/390-dark-advanced.png', 'docs/palette/v100/900-dark-tools.png',
   'guide.html', 'index.template.html', 'package.json',
   'src/app.js', 'src/audio-core.js', 'src/boot-guard.js', 'src/browser-hint.js',
   'src/doc.css', 'src/manifest.webmanifest',

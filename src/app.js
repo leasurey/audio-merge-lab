@@ -535,7 +535,7 @@
     $('btnRecord').disabled = busy;
     // 合成中禁止整体重复/随机排序：state.segments 已被合成流程按引用捕获，
     // 此时增删或重排只改变界面顺序，输出仍是开始时的顺序，结果与界面不符。
-    ['btnDup5', 'btnDup10', 'btnShuffle'].forEach(function (id) {
+    ['btnDup5', 'btnDup10', 'btnShuffle', 'btnFill40', 'btnFill60'].forEach(function (id) {
       var btn = $(id);
       if (btn) btn.disabled = busy;
     });
@@ -816,6 +816,80 @@
     renderList();
     setStatus('已重复 ' + times + ' 次：' + usable.length + ' 段 → 共 ' +
       state.segments.length + ' 段，合计 ' + fmtTime(totalDuration()));
+  }
+
+  /**
+   * 补够目标时长：沿用「整体重复」的零拷贝副本，按当前顺序追加副本，
+   * 直到合计有效时长达到目标分钟数。只追加、不修改列表中原有的片段。
+   *
+   * 收尾的那一个副本**不继承剪切范围**：直接使用原导入文件的完整内容
+   * （完整时长），让列表最后一段自然播完，而不是停在剪切点生硬断开。
+   * 因此最终合计可能略超目标，这是「完整收尾」的必然代价。
+   * 段数仍受 MAX_SEGMENTS 上限约束；超限时在改动列表前整体拒绝。
+   * @param {number} minutes 目标时长（分钟）
+   */
+  function fillToMinutes(minutes) {
+    if (state.busy) {
+      refuse('当前正在合成，请先取消合成后再操作');
+      return;
+    }
+    var usable = state.segments.filter(function (s) {
+      return !s.failed && segEffectiveDuration(s) > 0;
+    });
+    if (usable.length === 0) {
+      refuse('请先导入音频片段');
+      return;
+    }
+    var pending = decodingCount();
+    if (pending > 0) {
+      refuse('有 ' + pending + ' 个片段正在读取，请稍后再试');
+      return;
+    }
+    var target = minutes * 60;
+    var total = 0;
+    usable.forEach(function (s) { total += segEffectiveDuration(s); });
+    if (total >= target) {
+      setStatus('当前合计 ' + fmtTime(total) + '，已达到 ' + minutes + ' 分钟，无需补足');
+      flashCoach('当前合计 ' + fmtTime(total) + '，已达到 ' + minutes + ' 分钟');
+      return;
+    }
+
+    /* 先完整演算、再改列表：超 500 段上限时拒绝，不留半截结果。 */
+    var room = MAX_SEGMENTS - state.segments.length;
+    var plan = [];
+    var acc = total;
+    for (var i = 0; acc < target; i++) {
+      if (plan.length >= room) {
+        refuse('补够 ' + minutes + ' 分钟会超过 ' + MAX_SEGMENTS +
+          ' 个片段上限。可以先合成现有片段，再重新导入合成后的文件');
+        return;
+      }
+      var src = usable[i % usable.length];
+      var eff = segEffectiveDuration(src);
+      var closes = acc + eff >= target;
+      plan.push(src);
+      /* 收尾副本按完整原文件计算增量（可能比剪切后的更长），保证达标且自然结束 */
+      acc += closes ? Math.max(eff, src.duration || 0) : eff;
+    }
+
+    stopSegPlayback();
+    var copies = plan.map(function (src, idx) {
+      var copy = makeSegmentCopy(src);
+      if (idx === plan.length - 1) {
+        copy.trimStart = null;
+        copy.trimEnd = null;
+        copy.trimOpen = false;
+      }
+      return copy;
+    });
+    var failed = state.segments.filter(function (s) { return s.failed; });
+    var live = state.segments.filter(function (s) { return !s.failed; });
+    state.segments = live.concat(copies, failed);
+    renderList();
+    setStatus('已补够 ' + minutes + ' 分钟：新增 ' + copies.length + ' 段 → 共 ' +
+      state.segments.length + ' 段，合计 ' + fmtTime(totalDuration()) +
+      '（最后一段使用完整原文件收尾）');
+    flashCoach('已补够 ' + minutes + ' 分钟（合计 ' + fmtTime(totalDuration()) + '）');
   }
 
   /**
@@ -3268,6 +3342,8 @@
     $('btnDup5').addEventListener('click', function () { duplicateAll(5); });
     $('btnDup10').addEventListener('click', function () { duplicateAll(10); });
     $('btnShuffle').addEventListener('click', shuffleSegments);
+    $('btnFill40').addEventListener('click', function () { fillToMinutes(40); });
+    $('btnFill60').addEventListener('click', function () { fillToMinutes(60); });
 
     $('btnClear').addEventListener('click', function () {
       if (state.busy) { // 合并中清空列表同样不影响进行中的合并，只会造成困惑

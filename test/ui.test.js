@@ -676,4 +676,40 @@ test('复审修补：延迟渲染不得清掉成品、AAC 解码器按 ASC 分�
   assert.ok(/MAX_SEGMENTS/.test(copyBody), '单段复制必须有段数上限');
 });
 
+/* ---------- 14. 补够时长与默认音量统一（V1.0.0） ---------- */
+test('模板提供「补够 40 / 60 分钟」按钮，且位于片段列表上方', () => {
+  ['btnFill40', 'btnFill60'].forEach((id) => {
+    assert.ok(html.includes('id="' + id + '"'), '缺少 #' + id);
+  });
+  assert.ok(html.includes('补够 40 分钟') && html.includes('补够 60 分钟'), '缺少补够按钮文案');
+  assert.ok(html.indexOf('id="btnFill40"') < html.indexOf('id="segmentList"'),
+    '补够按钮应位于列表上方，列表变长后仍可直接点到');
+});
+
+test('补够逻辑：零拷贝追加、收尾副本使用完整原文件、受 500 段上限约束', () => {
+  const start = app.indexOf('function fillToMinutes(');
+  const end = app.indexOf('function shuffleSegments(');
+  assert.ok(start > 0 && end > start, '未找到 fillToMinutes 函数');
+  const fn = app.slice(start, end);
+  assert.ok(fn.includes('segEffectiveDuration'), '补够必须按剪切后的有效时长计算');
+  assert.ok(fn.includes('makeSegmentCopy'), '必须复用零拷贝副本，不能重新解码');
+  assert.ok(fn.includes('copy.trimStart = null') && fn.includes('copy.trimEnd = null'),
+    '最后一个副本必须使用完整原文件（清空剪切范围）');
+  assert.ok(fn.includes('idx === plan.length - 1'), '必须只对收尾副本清空剪切范围');
+  assert.ok(fn.includes('MAX_SEGMENTS') && fn.includes('plan.length >= room'),
+    '补够必须在改动列表前检查 500 段上限');
+  assert.ok(!fn.includes('decodeQueue.push'), '补够追加的副本不应重复入解码队列');
+  assert.ok(app.includes("$('btnFill40').addEventListener('click', function () { fillToMinutes(40); })"),
+    '40 分钟按钮未绑定');
+  assert.ok(app.includes("$('btnFill60').addEventListener('click', function () { fillToMinutes(60); })"),
+    '60 分钟按钮未绑定');
+  const busy = app.slice(app.indexOf('function setBusy('), app.indexOf('function decodingCount('));
+  assert.ok(busy.includes('btnFill40') && busy.includes('btnFill60'), '合成中必须禁用补够按钮');
+});
+
+test('「统一各片段音量」默认开启（仍可手动关闭）', () => {
+  assert.ok(/<input type="checkbox" id="normalizeChk" checked>/.test(html),
+    'normalizeChk 必须默认带 checked，且仍由用户手动控制');
+});
+
 console.log('[ui/build] 全部通过：' + passed + ' 项检查');
