@@ -9,18 +9,26 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| 工作区/分支 | `D:\workbuddyhuacunwenjianjjia\音频合成（新）`，分支 `main` |
-| 已提交 HEAD | `371b5f5` = V1.0.0，已推送 `origin/main` |
-| 线上 Pages | `de4eeb0`（gh-pages 分支），V1.0.0（raw gh-pages 已核验 `APP_VERSION=1.0.0` 与 `CACHE=audio-merge-lab-v1.0.0`；Pages CDN 可能延迟） |
-| 线上 WorkBuddy | https://audio-merge-lab.app.workbuddy.host/?sharecode=D4YMBOSNDJ ，V1.0.0，已核验 `sw.js` 缓存名 |
-| GitHub Pages | https://leasurey.github.io/audio-merge-lab/ ，V1.0.0（见上一行说明） |
-| **工作区改动** | 仅 `docs/HANDOFF.md` 与两份审查日志（`docs/audit-log-2026-12-18.md`、`docs/feature-review-log-2026-12-18.md`）未入库 |
-| 本地版本 | `APP_VERSION = 1.0.0`、`package.json version = 1.0.0` |
-| 测试基线 | `npm test` 全过：核心 87 / MP3 12 / UI 59（含 test/serve.test.js） |
+| 工作区/分支 | `D://workbuddyhuacunwenjianjjia//音频合成（新）`，分支 `main`（工作区干净） |
+| 已提交 HEAD | `e879838` = V1.1.0，已推送 `origin/main` |
+| 线上 Pages | `e9e4e15`（gh-pages 分支），V1.1.0（raw gh-pages 与 Pages 线上均已核验 `APP_VERSION=1.1.0`、`CACHE=audio-merge-lab-v1.1.0`） |
+| 线上 WorkBuddy | https://audio-merge-lab.app.workbuddy.host/?sharecode=D4YMBOSNDJ ，V1.1.0，首页与 `sw.js` 已核验 |
+| GitHub Pages | https://leasurey.github.io/audio-merge-lab/ ，V1.1.0（Pages 构建 `built`，commit `e9e4e15`） |
+| **工作区改动** | 无（`*.miora` 工具产物已加入 `.gitignore`） |
+| 本地版本 | `APP_VERSION = 1.1.0`、`package.json version = 1.1.0` |
+| 测试基线 | `npm run verify` 全过：核心 87 / MP3 12 / 服务回归 / UI 78 / Python WAV 校验 |
 
-**一句话结论**：V1.0.0 正式版已提交、推送；main `371b5f5`、gh-pages `de4eeb0`，WorkBuddy 已部署并核验为 v1.0.0。新增「补够 40 / 60 分钟」（收尾使用完整原文件）与默认开启的「统一各片段音量」，默认格式保持 WAV。
+**一句话结论**：V1.0.0 之后完成 V1.1.0 正式版（UI 全面优化 + 跳至底部/回到顶部 + 审查日志修复）；main `e879838`、gh-pages `e9e4e15`、WorkBuddy 与 GitHub Pages 均已上线并核验为 v1.1.0。
 
-**线上版本核验方法**：网页抓取工具请求 `sw.js` 可能命中 15 分钟缓存；追加随机参数（如 `?v=20261219a`）绕过缓存。Pages 推送后还有构建/CDN 延迟，应以 raw 分支内容 + 新版抓取作双确认，不要依据第一次抓取判定部署失败。
+**线上版本核验方法**：网页抓取/`fetch` 请求 `sw.js` 可能命中缓存；追加随机参数（如 `?v=20261219b`）绕过缓存；WorkBuddy 的 `sw.js` 需带 `sharecode=D4YMBOSNDJ` 才返回 200（否则可能 403）。Pages 推送后以 raw 分支内容 + 构建状态 + 带参线上抓取做三重确认。
+
+### V1.1.0 发布记录（2026-12-19）
+
+- 功能与修复：① UI/UX 全面优化（iOS 分组层级、第二步三行分组、片段列表成为视觉中心、高级设置分「音频输出 / 界面外观」、底栏 127.6→108.5px）；② 列表标题栏「↓ 跳至底部」与卡片底部「↑ 回到顶部」（平滑滚动 + `prefers-reduced-motion`，监听复用/清理）；③ 审查修复：40 分钟目标提示、WAV 超 100MB 建议 MP3、`beforeunload` 离页提醒、结果丢弃提示、删除撤销、失败片段批量清理、输出偏好记忆；④ V1.1.0 UI 审计修复：剪切滑杆/数字框同步、失败片段禁合成、分享采用重命名、键盘可达性。
+- 文档入库：`docs/audit-log-2026-12-18.md`、`docs/feature-review-log-2026-12-18.md`、`docs/palette/v110/` 23 张截图；README / CHANGELOG / guide / 使用说明同步。
+- 提交：main `e879838`（36 文件 +1885/−421）、gh-pages `e9e4e15`；WorkBuddy 重新部署，sharecode 不变。
+- 验证：`npm run verify` 全过（87/12/服务/78/WAV）；Edge headless 审计：既有 UI 回归 231/231、跳至底部 63/63、回到顶部 41/41、审查修复 46/46；对比度明暗各 45 组全部达标；线上 WorkBuddy 与 GitHub Pages 首页、`sw.js` 均为 V1.1.0。
+- 明细见 `CHANGELOG.md` 的 V1.1.0 条目。
 
 ### V1.0.0 发布记录（2026-12-19）
 
@@ -105,7 +113,9 @@
 | V0.8.0 | iOS 双主题体系 + 三态主题（自动/浅色/深色），`data-theme` + `theme-init.js` |
 | V0.8.1 | 修复"统一各片段音量"：全局单增益改为逐段峰值增益（`segmentGain`），三条编码链路同步 |
 | V0.8.2 | Android 微信/QQ 内置浏览器遮罩式强提示，删除旧横幅弱提示；发布上 GitHub + WorkBuddy |
-| V0.8.3 | 导入提速（**当前未提交**）：WAV 头时长、两路并发解码、渲染合并、WASM 锁、fMP4 时长下限保护；复审修补 5 处（结果丢失、AAC 按 ASC 分键、校正时长公式、WAV 头自洽、释放后采样率） |
+| V0.8.3 | 导入提速：WAV 头时长、两路并发解码、渲染合并、WASM 锁、fMP4 时长下限保护；复审修补 5 处（结果丢失、AAC 按 ASC 分键、校正时长公式、WAV 头自洽、释放后采样率） |
+| V1.0.0 | 补够 40 / 60 分钟（最后追加副本使用完整原文件收尾）、「统一各片段音量」默认开启、默认格式 WAV；WorkBuddy 重新部署 |
+| V1.1.0 | UI/UX 全面优化（iOS 分组层级、列表成为视觉中心）；「↓ 跳至底部」「↑ 回到顶部」；审查修复 7 项 + UI 审计修复 4 项；两份审查日志与 v110 截图入库 |
 
 ---
 
@@ -141,7 +151,7 @@ tools/github-push.js     API 推送白名单（含 docs/palette 截图清单）
 5. **音量归一化**：`peakNormalize` 是全局增益（只防削波），"统一各片段音量"必须用逐段 `segmentGain`；上限 8 倍防底噪放大。
 6. **换行符**：源文件多为 CRLF；用 Python 修改时先读原样、按 `\n` 处理再写回，避免整库 diff。远端 main 是 CRLF。
 7. **步骤状态**：`updateActionBar()` 必须在空列表提前 return **之前**调用 `updateStepStates()`，否则首屏第 1 步不高亮。
-8. **截图目录**：`docs/palette/v080`（双主题七类页面）、`docs/palette/v082`（强提示明暗+360）；旧 `docs/palette/ios` 已改名，避免 gitignore 误伤。
+8. **截图目录**：`docs/palette/v080`（双主题七类页面）、`docs/palette/v082`（强提示明暗+360）、`docs/palette/v100`（补够 40 分钟与默认归一化）、`docs/palette/v110`（UI 优化、辅助导航、目标提示/撤销/失败清理）；旧 `docs/palette/ios` 已改名，避免 gitignore 误伤。`*.miora` 工具产物已加入 `.gitignore`，不入库。
 9. **根目录临时截图** `screenshot-*.png` 已加入 `.gitignore`，不要入库。
 
 ---
@@ -180,11 +190,12 @@ npm run verify    # 再加 python test/verify_wav.py 校验 WAV 输出
 - [x] **全面代码审查**：三分支审完，修 5 处（详见第二节与 CHANGELOG）。
 - [x] V0.8.3 提交、push main、同步 gh-pages（`ae1f70d` / `971324e`）。
 - [x] V1.0.0 提交、push main（`371b5f5`）、同步 gh-pages（`de4eeb0`）、WorkBuddy 部署（2026-12-19，sharecode 不变）。
+- [x] V1.1.0 提交、push main（`e879838`）、同步 gh-pages（`e9e4e15`）、WorkBuddy 部署；两份审查日志与 v110 截图入库（2026-12-19）。
 - [x] **WorkBuddy 重新部署**（2026-11-28 04:19 完成，sharecode 不变，线上 `sw.js` 已核验 v0.8.3）。
 - [ ] 复审契约补齐：多 ASC 的 m4a 混导端到端（需非分片 m4a 素材）与 `.aac` 裸流导入。
 - [ ] 真机测试：Android 微信/QQ 实际 WebView 的剪贴板权限、菜单文案、遮罩滚动、键盘弹出、刘海安全区；iOS/低端安卓的导入速度与内存峰值。
 - [ ] 单个长 AAC（如 40 分钟 m4a）解码仍在主线程，若要提速需搬进 Worker（结构性改动，未做）。
-- [ ] `docs/HANDOFF.md` 仍未进 `tools/github-push.js` 白名单；若提交需决定入库或删除。
+- [x] `docs/HANDOFF.md` 已入库（`a1403aa` 起，本版同步到 V1.1.0）；`tools/github-push.js` 回退清单已登记 v100 截图。
 - [ ] 根目录 `screenshot-20261120-182221.png` 已被 `.gitignore` 覆盖，可留可删。
 
 ## 八、用户协作偏好（来自长期记忆）
