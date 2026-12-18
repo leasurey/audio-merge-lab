@@ -549,23 +549,21 @@
 
 </script>
 <style>
-/* 录音合并器 — 界面样式
+/* 录音合并器 — 界面样式（V1.1.0）
  *
- * 设计目标（2026-11-28 重构）：给"完全不懂手机操作"的人用。
- *  - 一步一个颜色 + 一个大按钮，屏幕上任何时候只有一个"该点的东西"；
- *  - 所有提示写在按钮旁边，用 14px 起步（不用 11–12px 小灰字）；
- *  - 技术选项（格式 / 位率 / 间隔 / 归一化）默认折叠，不挡路。
+ * 设计目标：成熟、克制的 iOS 原生分组界面。
+ *  - 信息层级优先于装饰：头部轻量、步骤明确、片段列表是工作中心；
+ *  - 浅色 / 深色共用同一套布局与语义变量，不写两套结构；
+ *  - 主操作唯一且醒目，辅助操作中性，危险操作只保留语义色文字；
+ *  - 所有可点击控件保持移动端易操作尺寸，focus-visible 清晰可见。
  *
  * 平台依据（Apple 公开文档，2026-11-06 核对）：
  *  - HIG · Color：语义色分 label / secondaryLabel / separator 等层级，要求明暗两套。
- *    Web 无系统色 API，这里给参考值，不冒充系统动态色。
  *  - CALayer.cornerCurve（iOS 13+）公开连续曲率圆角；CSS 用 border-radius 近似。
  *  - 最小点击区 44×44pt、8pt 间距网格、SF/PingFang 系统字体栈。
  */
 :root {
-  /* 让 UA 绘制的原生控件（select 下拉弹层、滚动条、input）跟随明暗配色。
-     缺失时 Windows Chromium 会用浅色系统色画 option 列表，而 option 继承
-     了深色模式的白色文字 → 白底白字，码率下拉看起来「整块同一个颜色」。*/
+  /* 让 UA 绘制的原生控件（select 下拉弹层、滚动条、input）跟随明暗配色。 */
   color-scheme: light;
 
   /* 圆角 token：iOS 分组列表的层级（卡片 12 / 控件 10 / 内部 8） */
@@ -676,6 +674,10 @@
 
 * { box-sizing: border-box; }
 
+html {
+  /* 键盘聚焦 / scrollIntoView 时给固定底栏留出安全距离，不把控件顶到栏后面 */
+  scroll-padding-bottom: calc(130px + env(safe-area-inset-bottom));
+}
 html, body {
   margin: 0;
   padding: 0;
@@ -695,24 +697,24 @@ html, body {
 .wrap {
   max-width: 640px;
   margin: 0 auto;
-  /* 底部给固定操作栏让位（栏高约 108px） */
-  padding: 0 var(--sp-4) calc(132px + env(safe-area-inset-bottom));
+  /* 底部给固定操作栏让位；数值覆盖单行与两行错误提示两种高度 */
+  padding: 0 var(--sp-4) calc(130px + env(safe-area-inset-bottom));
 }
 
-/* ---------- 头部 ---------- */
+/* ---------- 头部：轻量品牌、导览与隐私承诺 ---------- */
 header.app-header {
-  padding: calc(var(--sp-5) + env(safe-area-inset-top)) 2px var(--sp-4);
+  padding: calc(14px + env(safe-area-inset-top)) 2px 12px;
 }
 .app-identity {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: 10px;
 }
 .app-mark {
-  width: 48px;
-  height: 48px;
-  flex: 0 0 48px;
-  border-radius: 14px;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  border-radius: 11px;
   background: var(--tint);
   display: inline-flex;
   align-items: center;
@@ -721,73 +723,69 @@ header.app-header {
 }
 .app-mark i {
   display: block;
-  width: 3.5px;
+  width: 3px;
   border-radius: var(--r-pill);
   background: var(--on-tint);
 }
-.app-mark i:nth-child(1) { height: 13px; opacity: 0.85; }
-.app-mark i:nth-child(2) { height: 24px; }
-.app-mark i:nth-child(3) { height: 16px; opacity: 0.85; }
+.app-mark i:nth-child(1) { height: 11px; opacity: 0.85; }
+.app-mark i:nth-child(2) { height: 20px; }
+.app-mark i:nth-child(3) { height: 14px; opacity: 0.85; }
 .app-identity-text { min-width: 0; }
 header.app-header h1 {
   margin: 0;
-  font-size: 27px;
+  font-size: 24px;
   line-height: 1.15;
   font-weight: 800;
-  letter-spacing: -0.6px;
+  letter-spacing: -0.5px;
 }
 p.app-subtitle {
   margin: 2px 0 0;
-  font-size: 14px;
-  color: var(--label-3);
-}
-p.app-intro {
-  margin: var(--sp-3) 0 0;
-  font-size: 15.5px;
+  font-size: 13px;
+  line-height: 1.35;
   color: var(--label-2);
-  line-height: 1.5;
 }
 
-/* 三步导览：与下方卡片标题一一对应，先给一张"地图" */
+/* 三步导览：与卡片标题一一对应的轻量文字路径，不再使用三张白底小卡 */
 .quick-steps {
   list-style: none;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-  margin: var(--sp-4) 0 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 10px 0 0;
   padding: 0;
 }
 .quick-steps li {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 8px;
-  background: var(--card);
-  border: 1px solid transparent;
-  border-radius: 10px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--label-2);
-  min-width: 0;
-}
-.quick-steps b {
-  flex: 0 0 18px;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--r-pill);
-  background: var(--tint-soft);
-  color: var(--tint);
-  font-size: 12px;
-  font-weight: 800;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-}
-.quick-steps span {
+  gap: 4px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--label-2);
   white-space: nowrap;
+}
+.quick-steps li + li::before {
+  content: "›";
+  margin-right: 2px;
+  color: var(--label-3);
+  font-weight: 500;
+}
+.quick-steps b {
+  flex: 0 0 auto;
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: none;
+  color: var(--act-ink);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline;
 }
 
 .privacy-row {
@@ -795,25 +793,36 @@ p.app-intro {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--sp-2);
-  margin-top: var(--sp-3);
+  gap: 2px 8px;
+  margin-top: 6px;
 }
 .privacy-chip {
   display: inline-flex;
   align-items: center;
-  padding: 5px 11px;
-  border-radius: var(--r-pill);
-  background: var(--green-soft);
-  color: var(--ok);
+  gap: 6px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--label-2);
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.privacy-chip::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--green);
 }
 .header-link {
-  color: var(--tint);
-  font-size: 14px;
+  color: var(--act-ink);
+  font-size: 12.5px;
   font-weight: 600;
+  line-height: 1.5;
   text-decoration: none;
-  padding: 4px 0;
+  padding: 5px 0;
 }
 .header-link:hover { text-decoration: underline; }
 
@@ -822,88 +831,109 @@ p.app-intro {
   background: var(--card);
   border: 1px solid transparent; /* 占位保持几何尺寸不变 */
   border-radius: var(--r-card);
-  margin-bottom: var(--sp-4);
+  margin-bottom: var(--sp-3);
   overflow: hidden;
 }
+.card-result { border-color: var(--line); }
 
 .card-head {
   display: flex;
   align-items: flex-start;
-  gap: var(--sp-3);
-  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+  gap: 10px;
+  padding: 13px var(--sp-4) 10px;
 }
 .step-badge {
-  width: 36px;
-  height: 36px;
-  flex: 0 0 36px;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  margin-top: 1px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--fill);
   color: var(--label-2);
-  font-size: 19px;
-  font-weight: 800;
+  font-size: 14px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-/* 状态只体现在序号块上：当前蓝、完成绿，卡片主体始终中性 */
-.step-card.is-current .step-badge { background: var(--tint); color: var(--on-tint); }
+/* 状态只体现在序号块上：当前浅蓝、完成浅绿，不再用大块高饱和蓝抢占视线 */
+.step-card.is-current .step-badge { background: var(--tint-soft); color: var(--act-ink); }
 .step-card.is-done .step-badge { background: var(--green-soft); color: var(--green-ink); }
 .step-badge-done { background: var(--green-soft); color: var(--green-ink); }
 .card-head-text { flex: 1; min-width: 0; }
 .card h2 {
   margin: 0;
-  font-size: 20px;
-  font-weight: 800;
-  line-height: 1.25;
-  letter-spacing: -0.3px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.2px;
 }
 p.card-desc {
-  margin: 3px 0 0;
-  font-size: 14px;
+  margin: 2px 0 0;
+  font-size: 13px;
   color: var(--label-2);
   line-height: 1.45;
 }
-.card .count {
-  flex: 0 0 auto;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--label-2);
-  font-variant-numeric: tabular-nums;
-  padding-top: 4px;
-}
-.card-body { padding: 0 var(--sp-4) var(--sp-4); }
+.card-body { padding: 0 var(--sp-4) 14px; }
 .card-body-flush { padding: 0; }
 .card-foot {
-  padding: var(--sp-3) var(--sp-4);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: 5px var(--sp-3);
   border-top: 1px solid var(--separator);
 }
-.card-result { border-color: var(--line); }
+/* 列表底部辅助操作：清空列表（中性）与回到顶部（品牌蓝），文字型按钮，不做悬浮 */
+.btn-quiet {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--act-ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.btn-quiet:hover { background: var(--tint-soft); }
+.btn-quiet:active { opacity: 0.7; }
+.btn-clear-list { color: var(--label-2); }
+.btn-clear-list:hover { background: var(--fill); color: var(--label); }
 
 .hint {
-  margin: var(--sp-2) 0 0;
-  font-size: 13.5px;
+  margin: 8px 0 0;
+  font-size: 13px;
   color: var(--label-2);
   line-height: 1.5;
 }
 
-/* 提示条：浅灰底 + 细边框，不参与任何颜色语义 */
+/* 提示条：改为轻量辅助文字，不再占据一块灰底容器 */
 .tip-line {
-  margin: var(--sp-3) 0 0;
-  padding: 10px 12px;
-  background: var(--fill);
+  margin: 8px 0 0;
+  padding: 0;
+  background: transparent;
   border: none;
-  border-radius: var(--r-segment);
-  font-size: 13.5px;
+  border-radius: 0;
+  font-size: 13px;
   line-height: 1.5;
   color: var(--label-2);
 }
-.tip-line-tight { margin: 0 var(--sp-4) var(--sp-3); }
-/* 卡片正文顶部的说明条：与下方内容拉开距离 */
-.tip-line-top { margin: 0 0 var(--sp-3); }
+.tip-line-top { margin: 0 0 10px; }
 
 /* ---------- 按钮 ---------- */
-.btn, button, .btn {
+.btn, button {
   font-family: inherit;
   user-select: none;
   -webkit-user-select: none;
@@ -914,12 +944,12 @@ p.card-desc {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 48px;
+  min-height: 46px;
   border: none;
   border-radius: var(--r-control);
-  padding: 12px var(--sp-4);
+  padding: 11px var(--sp-4);
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.2;
   text-align: center;
   cursor: pointer;
@@ -927,36 +957,46 @@ p.card-desc {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
-.btn:active { transform: translateY(1px) scale(0.995); opacity: 0.92; }
+.btn:active { transform: scale(0.985); opacity: 0.92; }
 .btn.primary {
   background: var(--btn-fill);
   color: var(--on-btn);
+  font-weight: 700;
 }
 .btn.primary:hover { background: var(--btn-fill-press); }
+.btn.secondary {
+  background: var(--fill);
+  color: var(--label);
+}
+.btn.secondary:hover { background: var(--fill-strong); }
 .btn.ghost {
   background: var(--fill);
-  border: 1px solid transparent;
-  color: var(--tint);
+  color: var(--act-ink);
 }
-.btn.ghost:hover { background: var(--fill); }
+.btn.ghost:hover { background: var(--fill-strong); }
 .btn.danger { background: var(--danger-fill); color: var(--on-danger); }
-.btn.cancel { background: var(--fill); color: var(--label); }
+.btn.cancel {
+  background: var(--fill);
+  color: var(--label);
+  border: 1px solid var(--separator);
+}
 .btn.danger:hover { opacity: 0.88; }
 .btn.recording { background: var(--danger-fill); color: var(--on-danger); }
+.btn.recording:hover { background: var(--danger-fill); opacity: 0.9; }
 .btn.tiny {
-  min-height: 34px;
+  min-height: 44px;
   padding: 6px var(--sp-3);
   font-size: 13.5px;
-  border-radius: var(--r-segment);
+  border-radius: 9px;
 }
 .btn-lg {
-  min-height: 48px;
+  min-height: 46px;
   font-size: 16px;
 }
-/* 主操作按钮：56px 高，19px 粗体（同时满足 WCAG 大字号 3:1 判定） */
+/* 主操作按钮：52px 高，19px 粗体（同时满足 WCAG 大字号 3:1 判定） */
 .btn-xl {
-  min-height: 56px;
-  padding: 15px var(--sp-4);
+  min-height: 52px;
+  padding: 13px var(--sp-4);
   font-size: 19px;
   border-radius: var(--r-control);
   font-weight: 700;
@@ -970,6 +1010,18 @@ a.btn { text-decoration: none; }
 
 .btn-row { display: flex; flex-direction: column; gap: var(--sp-2); }
 .btn-row .btn { width: 100%; }
+
+/* 第一步：主操作独占一行，录音作为中性次要操作紧随其后 */
+.import-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.import-actions .btn { width: 100%; }
+.btn-record {
+  min-height: 46px;
+  font-size: 15px;
+}
 
 /* file input 视觉隐藏：保留布局盒子（非 display:none），
    iOS WKWebView 才认这个 input——label[for] 点击时原生激活它 */
@@ -985,233 +1037,390 @@ a.btn { text-decoration: none; }
   border: 0;
 }
 .alt-import {
-  display: block;
-  margin-top: var(--sp-3);
-  padding: 6px 0;
-  font-size: 13.5px;
-  color: var(--tint);
-  text-decoration: underline;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 0;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--act-ink);
+  text-decoration: none;
   cursor: pointer;
 }
+.alt-import:hover { text-decoration: underline; }
 .alt-import.disabled { opacity: 0.4; pointer-events: none; }
 .rec-indicator {
-  display: flex;
+  display: none;
   align-items: center;
   gap: var(--sp-2);
-  margin-top: var(--sp-2);
-  min-height: 20px;
+  margin: 2px 0 2px;
+  min-height: 22px;
   font-size: 14px;
-  color: var(--label-2);
+  font-weight: 600;
+  color: var(--danger-ink);
   font-variant-numeric: tabular-nums;
 }
+.rec-indicator.is-recording { display: flex; }
 .rec-dot {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: var(--r-pill);
   background: var(--danger);
   animation: pulse 1s ease-in-out infinite;
 }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
 
-/* ---------- 第 2 步的三个大方块 ---------- */
-.card-tools {
+/* ---------- 第 2 步：分组批量操作（重复 / 补足 / 顺序） ---------- */
+.card-tools { padding: 0 var(--sp-4); }
+.tool-row {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 6px 0;
+  border-top: 1px solid var(--separator);
+}
+.tool-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--label-2);
+  letter-spacing: 0.02em;
+}
+.tool-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-2);
-  padding: 0 var(--sp-4) var(--sp-2);
+  min-width: 0;
+}
+.tool-actions-single {
+  display: flex;
+  justify-content: flex-end;
 }
 .tool-tile {
   appearance: none;
-  display: flex;
-  flex-direction: column;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  min-height: 78px;
-  padding: 12px 8px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: var(--r-control);
+  border-radius: 10px;
   background: var(--fill);
   color: var(--label);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
-  transition: transform 0.12s ease, background-color 0.15s ease;
+  transition: transform 0.12s ease, background-color 0.15s ease, opacity 0.15s ease;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
-.tool-tile b {
-  font-size: 17px;
-  font-weight: 800;
-  letter-spacing: 0.2px;
-  white-space: nowrap;
+.tool-tile:hover { background: var(--fill-strong); }
+.tool-tile:active { transform: scale(0.98); background: var(--fill-strong); }
+.tool-tile:disabled { opacity: 0.4; pointer-events: none; }
+/* 随机排序保留独立入口，但只作为文字型次级操作，不与重复/补足抢注意力 */
+.tool-tile-quiet {
+  min-height: 44px;
+  padding: 0 14px;
+  background: transparent;
+  color: var(--act-ink);
+  font-weight: 600;
 }
-.tool-tile span {
+.tool-tile-quiet:hover { background: var(--tint-soft); }
+.tool-note {
+  margin: 0 0 10px;
+  padding: 0 var(--sp-4);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--label-2);
+}
+
+/* ---------- 片段列表：第二步的视觉主体 ---------- */
+.list-head {
+  padding: 4px var(--sp-4) 8px;
+  border-top: 1px solid var(--separator);
+  border-bottom: 1px solid var(--separator);
+}
+/* 批量清理失败片段：仅在列表存在无法读取片段时显示，危险色文字按钮 */
+.clean-failed {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 0 0 -6px;
+  padding: 0 2px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--danger-ink);
+  font-family: inherit;
   font-size: 12.5px;
   font-weight: 600;
-  opacity: 0.85;
+  line-height: 1.3;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
-.tool-tile:active { transform: scale(0.975); }
-/* 普通操作保持中性；只有 hover / focus 才出现品牌浅蓝 */
-.tool-tile:hover { background: var(--tint-soft); border-color: rgba(52, 120, 212, 0.28); }
-.tool-tile:focus-visible { background: var(--tint-soft); }
-/* 随机排序占满第二行：它是"重复"之后的第二步，需要更宽的点击区 */
-#btnShuffle { grid-column: 1 / -1; }
-.tool-tile:disabled { opacity: 0.4; pointer-events: none; }
-
-/* ---------- 片段列表 ---------- */
+.clean-failed:hover { text-decoration: none; background: var(--danger-soft); }
+.list-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: 44px;
+  margin-bottom: 2px;
+}
+.list-head-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.list-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.1px;
+  color: var(--label);
+  white-space: nowrap;
+}
+.list-meta {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+/* 辅助导航：文字型按钮，无大块底色；手机 44px 点击区，桌面缩小视觉权重 */
+.jump-bottom {
+  appearance: none;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  margin: -4px -8px -4px 0;
+  padding: 0 10px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--act-ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.jump-bottom:hover { background: var(--tint-soft); }
+.jump-bottom:active { opacity: 0.7; }
 .list-legend {
   margin: 0;
-  padding: var(--sp-3) var(--sp-4) var(--sp-2);
-  font-size: 13px;
-  line-height: 1.55;
+  padding: 0 0 2px;
+  font-size: 12.5px;
+  line-height: 1.45;
   color: var(--label-2);
-  border-top: 1px solid var(--separator);
+  border: none;
 }
-.list-legend b { color: var(--label); font-weight: 700; }
+.list-legend b { color: var(--label); font-weight: 600; }
 
 ul.seg-list { list-style: none; margin: 0; padding: 0; }
 ul.seg-list li.empty {
-  margin: var(--sp-2) var(--sp-4) var(--sp-4);
-  padding: 30px 16px;
-  border: 2px dashed var(--line);
-  border-radius: 16px;
+  margin: 12px var(--sp-4) 14px;
+  padding: 18px 12px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-card);
   text-align: center;
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--label-2);
 }
 li.seg {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr);
+  grid-template-columns: 28px minmax(0, 1fr);
   align-items: start;
-  gap: 2px var(--sp-2);
-  padding: var(--sp-3) var(--sp-4);
-  border-top: 1px solid var(--separator);
+  gap: 0 6px;
+  padding: 9px 12px 10px 8px;
 }
-li.seg:first-child { border-top: none; }
+li.seg + li.seg { border-top: 1px solid var(--separator); }
 li.seg.playing { background: var(--tint-soft); }
 li.seg.dragging { opacity: 0.55; background: var(--fill); }
 
 .seg-drag {
-  width: 30px;
+  width: 28px;
   height: 44px;
+  margin-top: -3px;
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--label-3);
-  font-size: 19px;
+  font-size: 18px;
   letter-spacing: -2px;
   cursor: grab;
-  border-radius: var(--r-segment);
+  border-radius: 8px;
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
-.seg-drag:hover { color: var(--tint); background: var(--fill); }
+.seg-drag:hover { color: var(--act-ink); background: var(--fill); }
 .seg-drag:active { cursor: grabbing; }
-li.seg.dragging .seg-drag { color: var(--tint); }
+li.seg.dragging .seg-drag { color: var(--act-ink); }
 
 .seg-info { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .seg-name {
-  font-size: 15.5px;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--label);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .seg-meta {
-  font-size: 13px;
+  font-size: 12.5px;
+  line-height: 1.4;
   color: var(--label-2);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .seg-warn {
-  font-size: 13px;
+  font-size: 12.5px;
   line-height: 1.45;
   color: var(--warn);
-  margin-top: var(--sp-1);
+  margin-top: 2px;
+  overflow-wrap: anywhere;
 }
-/* 四个操作按钮都写字：试听 / 剪切 / 复制 / 删除，不靠图标猜 */
+
+/* 四个操作按钮都写中文：试听 / 剪切 / 复制 / 删除，不靠图标猜 */
 .seg-actions {
   grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
-  justify-content: flex-end;
-  margin-top: var(--sp-2);
+  margin-top: 2px;
 }
 .seg-act {
   appearance: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  min-height: 38px;
-  padding: 0 11px;
+  gap: 3px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 4px;
   border: 1px solid transparent;
-  border-radius: 11px;
+  border-radius: 9px;
   background: var(--fill);
   color: var(--label);
   font-family: inherit;
-  font-size: 13.5px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
-.seg-act:hover:not(:disabled) { background: var(--fill-strong); border-color: var(--line); }
+.seg-act:hover:not(:disabled) { background: var(--fill-strong); }
 .seg-act:disabled { opacity: 0.35; cursor: default; }
-.seg-act.play { background: var(--tint-soft); color: var(--act-ink); }
-.seg-act.danger { color: var(--danger-ink); background: var(--danger-soft); }
-li.seg.playing .seg-name { color: var(--tint); }
-li.seg.playing .seg-act.play { background: var(--btn-fill); color: var(--on-btn); }
+.seg-act.play {
+  background: var(--tint-soft);
+  color: var(--act-ink);
+}
+.seg-act.play:hover:not(:disabled) { background: var(--tint-soft); }
+/* 删除只用危险色文字，不铺大面积红底 */
+.seg-act.danger {
+  background: transparent;
+  color: var(--danger-ink);
+}
+.seg-act.danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+li.seg.playing .seg-name { color: var(--act-ink); }
+li.seg.playing .seg-act.play {
+  background: var(--card);
+  color: var(--act-ink);
+  border-color: var(--tint);
+  font-weight: 700;
+}
 li.seg.decoding .seg-name { color: var(--label-2); }
-li.seg.decoding .seg-meta { color: var(--tint); }
+li.seg.decoding .seg-meta { color: var(--act-ink); }
 li.seg.failed .seg-name, li.seg.failed .seg-meta { color: var(--danger-ink); }
 
 /* ---------- 剪切面板：标签 / 滑杆 / 数值三列对齐 ---------- */
 .trim-panel {
   margin-top: var(--sp-2);
-  padding: var(--sp-3);
+  padding: 10px;
   background: var(--fill);
-  border-radius: var(--r-control);
+  border-radius: 10px;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
+  gap: 6px;
+  min-width: 0;
 }
 .trim-row {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) 70px;
+  grid-template-columns: 30px minmax(0, 1fr) 60px;
   align-items: center;
-  gap: var(--sp-2);
+  gap: 6px;
+  min-width: 0;
 }
-.trim-label { font-size: 13px; color: var(--label-2); }
-.trim-range { width: 100%; height: 30px; accent-color: var(--tint); }
+.trim-label { font-size: 12.5px; color: var(--label-2); }
+.trim-range { width: 100%; min-width: 0; height: 30px; margin: 0; accent-color: var(--tint); }
 .trim-num {
-  width: 70px;
+  width: 60px;
+  min-width: 0;
   min-height: 36px;
-  background: var(--fill);
+  background: var(--card);
   border: 1px solid transparent;
-  border-radius: var(--r-segment);
+  border-radius: 8px;
   color: var(--label);
-  font-size: 14px;
-  padding: 6px;
+  font-family: inherit;
+  font-size: 13.5px;
+  padding: 5px 6px;
+  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 .trim-num:focus { border-color: var(--tint); outline: none; }
 .trim-times {
-  font-size: 13px;
-  color: var(--tint);
+  font-size: 12.5px;
+  color: var(--act-ink);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .trim-ops { display: flex; gap: var(--sp-2); }
-.trim-ops .btn { flex: 1; min-width: 0; }
+.trim-ops .btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  background: var(--card);
+  color: var(--label);
+  font-weight: 600;
+}
+.trim-ops .btn:hover { background: var(--fill-strong); }
 
-/* ---------- 高级设置（默认收起） ---------- */
-/* 分组容器：高级设置展开区 + 底部操作提示合并为同一块灰底，
-   避免两块相邻灰底看起来"黏连" */
+/* ---------- 高级设置（默认收起）：细分隔线分组，无嵌套灰底 ---------- */
 .adv-group {
-  background: var(--fill);
-  border-radius: var(--r-sheet);
-  overflow: hidden;
+  background: transparent;
+  border-radius: 0;
+  overflow: visible;
 }
 .adv {
   border: none;
@@ -1220,96 +1429,115 @@ li.seg.failed .seg-name, li.seg.failed .seg-meta { color: var(--danger-ink); }
 .adv > summary {
   list-style: none;
   cursor: pointer;
-  padding: 14px var(--sp-4);
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--label);
+  min-height: 46px;
+  padding: 10px 2px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
+  border-top: 1px solid var(--separator);
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--label);
   -webkit-tap-highlight-color: transparent;
 }
+.adv[open] > summary { border-bottom: 1px solid var(--separator); }
 .adv > summary::-webkit-details-marker { display: none; }
 /* 用纯 CSS 折角代替 "▾" 字符：部分安卓字体把该字符画成方块或圆点 */
 .adv > summary::after {
   content: "";
-  width: 8px;
-  height: 8px;
-  flex: 0 0 8px;
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
   margin-top: -3px;
-  border-right: 2px solid var(--label-3);
-  border-bottom: 2px solid var(--label-3);
+  border-right: 2px solid var(--label-2);
+  border-bottom: 2px solid var(--label-2);
   transform: rotate(45deg);
   transition: transform 0.2s ease;
 }
 .adv[open] > summary::after { transform: rotate(-135deg); margin-top: 3px; }
-.adv-body { padding: 0 var(--sp-4) var(--sp-4); }
-/* 分组内的最后一行说明：与展开区同一底色，用细线分隔 */
+.adv-body { padding: 2px 2px 8px; }
 .adv-foot {
   margin: 0;
-  padding: 12px var(--sp-4);
+  padding: 9px 2px 10px;
   border-top: 1px solid var(--separator);
-  font-size: 13.5px;
+  font-size: 12.5px;
   line-height: 1.5;
   color: var(--label-2);
 }
 
-.opt-group { border-top: 1px solid var(--separator); }
+.opt-section { padding: 0; }
+.opt-section + .opt-section {
+  margin-top: 4px;
+  padding-top: 2px;
+  border-top: 1px solid var(--separator);
+}
+.opt-section-title {
+  margin: 10px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.03em;
+  color: var(--label-2);
+}
 .opt-row {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr) auto;
+  grid-template-columns: 92px minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--sp-3);
-  min-height: 56px;
-  padding: var(--sp-2) 0;
+  min-height: 48px;
+  padding: 5px 0;
   border-bottom: 1px solid var(--separator);
 }
+.opt-section .opt-row:last-child { border-bottom: none; }
 .opt-row .opt-label {
   font-size: 15px;
   color: var(--label);
   line-height: 1.3;
 }
 .opt-row output {
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--label-2);
-  min-width: 56px;
+  min-width: 52px;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 input[type="range"] {
   width: 100%;
-  height: 30px;
+  height: 28px;
+  margin: 0;
   accent-color: var(--tint);
 }
 .checkbox-row {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
-  min-height: 56px;
-  padding: var(--sp-2) 0;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px 0;
   font-size: 14.5px;
   line-height: 1.45;
   cursor: pointer;
 }
 input[type="checkbox"] {
-  width: 22px;
-  height: 22px;
-  flex: 0 0 22px;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
   accent-color: var(--tint);
 }
-/* 复选框两行：主项 + 一句适用场景，避免把说明塞进同一行导致折行错位 */
-.check-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.check-title { font-size: 15px; }
-.check-sub { font-size: 13px; color: var(--label-2); line-height: 1.45; }
+/* 复选框两行：主项 + 适用场景说明 */
+.check-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.check-title { font-size: 15px; color: var(--label); line-height: 1.3; }
+.check-sub { font-size: 12.5px; color: var(--label-2); line-height: 1.4; }
+.adv-body .hint { margin: 9px 0 0; font-size: 12.5px; line-height: 1.5; }
+#formatHint:empty { display: none; }
 
-/* UISegmentedControl 近似：灰底 + 选中白片 + 轻阴影 */
+/* UISegmentedControl 近似：灰底 + 选中片 + 轻阴影 */
 .seg-control {
   grid-column: 2 / -1;
   justify-self: end;
   display: inline-flex;
   background: var(--seg-track);
-  border-radius: var(--r-segment);
+  border-radius: 9px;
   padding: 2px;
   gap: 2px;
 }
@@ -1318,11 +1546,12 @@ input[type="checkbox"] {
   border: none;
   background: transparent;
   color: var(--label);
+  font-family: inherit;
   font-size: 14px;
   font-weight: 600;
-  min-height: 34px;
+  min-height: 36px;
   padding: 6px var(--sp-3);
-  border-radius: 8px;
+  border-radius: 7px;
   cursor: pointer;
   transition: background-color 0.15s ease;
   -webkit-tap-highlight-color: transparent;
@@ -1339,22 +1568,21 @@ select {
   appearance: none;
   -webkit-appearance: none;
   justify-self: end;
-  min-height: 38px;
+  min-height: 36px;
   min-width: 0;
   max-width: 100%;
-  /* 用不透明的卡片色而非半透明 fill：深色模式下半透明背景叠在卡片上，
-     与原生 option 列表的绘制结果不一致，是「下拉与字同色」的直接诱因。*/
+  /* 用不透明的语义背景而非半透明叠层：深色模式与原生 option 列表绘制保持一致 */
   background-color: var(--fill);
   background-image: var(--select-chevron);
   background-repeat: no-repeat;
   background-position: right 10px center;
   background-size: 12px 8px;
   border: 1px solid transparent;
-  border-radius: var(--r-segment);
+  border-radius: 8px;
   color: var(--label);
   font-family: inherit;
-  font-size: 15px;
-  padding: 6px 30px 6px var(--sp-3);
+  font-size: 14.5px;
+  padding: 6px 30px 6px 10px;
   cursor: pointer;
 }
 select:hover { border-color: var(--line); }
@@ -1379,18 +1607,23 @@ select option, select optgroup {
 
 /* ---------- 状态、进度、结果 ---------- */
 #status {
-  font-size: 14px;
+  font-size: 13px;
   color: var(--label-2);
-  padding: var(--sp-2) var(--sp-1) var(--sp-4);
-  min-height: 20px;
+  padding: 2px var(--sp-1) 12px;
+  min-height: 18px;
   word-break: break-word;
 }
 #status.error { color: var(--danger-ink); }
 
-#progressWrap { padding: 0 var(--sp-1) var(--sp-4); }
-#progressWrap .hint { margin-top: var(--sp-2); }
+#progressWrap {
+  margin: 0 0 var(--sp-3);
+  padding: 12px 14px;
+  background: var(--card);
+  border-radius: var(--r-card);
+}
+#progressWrap .hint { margin-top: 6px; font-size: 12.5px; }
 .progress-track {
-  height: 10px;
+  height: 8px;
   background: var(--fill);
   border-radius: var(--r-pill);
   overflow: hidden;
@@ -1408,14 +1641,14 @@ select option, select optgroup {
   justify-content: space-between;
   gap: var(--sp-3);
   margin-top: var(--sp-2);
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--label-2);
   font-variant-numeric: tabular-nums;
 }
 
-#resultBox audio { width: 100%; margin: var(--sp-1) 0 var(--sp-3); }
+#resultBox audio { width: 100%; margin: 2px 0 10px; }
 #resultMeta {
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--label-2);
   margin: 0 0 var(--sp-3);
   font-variant-numeric: tabular-nums;
@@ -1428,7 +1661,7 @@ select option, select optgroup {
   margin: 0 0 var(--sp-2);
 }
 .name-row label {
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--label-2);
   white-space: nowrap;
 }
@@ -1438,7 +1671,7 @@ select option, select optgroup {
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid transparent;
-  border-radius: var(--r-segment);
+  border-radius: 10px;
   background: var(--fill);
   color: var(--label);
   font: inherit;
@@ -1446,7 +1679,7 @@ select option, select optgroup {
 }
 .name-row input:focus { outline: 2px solid var(--tint); outline-offset: 0; }
 .name-ext {
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--label-2);
   white-space: nowrap;
 }
@@ -1460,7 +1693,7 @@ select option, select optgroup {
 }
 #saveLink[hidden] { display: none; }
 
-/* ---------- 底部固定操作栏：一句"现在点什么" + 一个巨大按钮 ---------- */
+/* ---------- 底部固定操作栏：状态 + 唯一主操作 ---------- */
 .action-bar {
   position: fixed;
   left: 0;
@@ -1471,80 +1704,143 @@ select option, select optgroup {
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   backdrop-filter: blur(20px) saturate(180%);
   border-top: 1px solid var(--separator);
-  padding: var(--sp-3) var(--sp-4) calc(var(--sp-3) + env(safe-area-inset-bottom));
+  padding: 8px var(--sp-4) calc(8px + env(safe-area-inset-bottom));
 }
 .action-inner {
   max-width: 608px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
+  gap: 6px;
 }
-.action-text { min-width: 0; }
+.action-text { min-width: 0; display: flex; flex-direction: column; }
 .coach {
   margin: 0;
-  font-size: 14.5px;
-  font-weight: 700;
-  line-height: 1.35;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
   color: var(--act-ink);
 }
 /* 操作被拒绝/失败时底栏转红，和普通引导语区分开 */
 .coach-error { color: var(--danger-ink); }
+.action-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  margin-top: 1px;
+}
 .action-summary {
   display: block;
-  margin-top: 1px;
-  font-size: 12.5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.3;
   color: var(--label-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
 }
+.action-undo {
+  appearance: none;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--act-ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.action-undo:hover { background: var(--tint-soft); text-decoration: none; }
+.action-undo:active { opacity: 0.7; }
+/* 撤销条出现时底栏临时变高：给页面底部和 scrollIntoView 留出对应空间 */
+html.has-undo { scroll-padding-bottom: calc(148px + env(safe-area-inset-bottom)); }
+html.has-undo .wrap { padding-bottom: calc(148px + env(safe-area-inset-bottom)); }
 .action-bar .btn { width: 100%; }
 
 /* ---------- 页脚 ---------- */
 footer {
   text-align: center;
   color: var(--label-2);
-  font-size: 12px;
-  padding: var(--sp-2) 0 var(--sp-6);
+  font-size: 11.5px;
+  padding: 2px 0 6px;
   line-height: 1.6;
 }
 footer .footer-line { display: block; }
-footer .footer-author { margin-top: var(--sp-1); }
-footer a { color: var(--label-2); text-decoration: none; }
-footer a:hover { color: var(--tint); text-decoration: underline; }
+footer .footer-author { margin-top: 2px; }
+footer a {
+  color: var(--label-2);
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 2px;
+}
+footer a:hover { color: var(--act-ink); }
 
 /* ---------- 响应式 ---------- */
 @media (min-width: 560px) {
   .btn-row { flex-direction: row; flex-wrap: wrap; }
-  .btn-row .btn { width: auto; flex: 1 1 200px; min-width: 0; }
-  /* 宽屏排成两行：上排三个重复/排序（各占 2/6），下排两个补够（各占 3/6）。
-     窄屏仍按 2 列；随机排序独占一行、补够两个并排。 */
-  .card-tools { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  #btnDup5, #btnDup10, #btnShuffle { grid-column: span 2; }
-  #btnFill40, #btnFill60 { grid-column: span 3; }
-  /* 宽屏：四个按钮跟文件名同一行靠右，行高从 116px 收到 60px 左右 */
-  li.seg {
-    grid-template-columns: 30px minmax(0, 1fr) auto;
-    align-items: center;
-  }
-  .seg-actions { grid-column: 3; margin-top: 0; flex-wrap: nowrap; }
+  .btn-row .btn { width: auto; flex: 1 1 160px; min-width: 0; }
+  /* 宽屏：批量操作收为右侧固定宽度控件，标签在左，符合 iOS 设置行习惯 */
+  .tool-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
+  .tool-actions .tool-tile { width: 132px; }
+  .tool-actions-single .tool-tile { width: auto; min-width: 104px; }
+  .action-bar { padding: 10px var(--sp-4) calc(10px + env(safe-area-inset-bottom)); }
   .action-inner {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
     gap: var(--sp-4);
   }
-  .action-bar .btn { width: auto; }
-  .wrap { padding-bottom: calc(108px + env(safe-area-inset-bottom)); }
+  .action-text { flex: 1; }
+  .action-undo { min-height: 36px; padding: 0 8px; font-size: 12.5px; }
+  .action-bar .btn { width: auto; flex: 0 0 auto; }
+  .wrap { padding-bottom: calc(94px + env(safe-area-inset-bottom)); }
+  html { scroll-padding-bottom: calc(94px + env(safe-area-inset-bottom)); }
+  html.has-undo { scroll-padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
+  html.has-undo .wrap { padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
 }
-/* 窄屏：操作按钮独占一行，让承载剪切面板的信息列拿满剩余宽度。
-   旧布局里 .trim-panel 被挤进约 105px 的 1fr 列，滑杆/数字框会被裁剪。*/
+/* 片段行在 600px 起才把四个操作放到右侧同一行：
+   560px 时卡片内部仅约 500px，若提前并排会把剪切面板的滑杆挤到 70px 左右。 */
+@media (min-width: 600px) {
+  li.seg {
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 8px;
+    padding: 9px 12px 9px 8px;
+  }
+  .seg-drag { height: 38px; margin-top: 0; }
+  .seg-actions { grid-column: 3; display: flex; margin-top: 0; gap: 6px; }
+  .seg-act { width: auto; min-height: 38px; padding: 0 10px; font-size: 12.5px; }
+  /* 桌面端鼠标操作：跳至底部缩为更轻的辅助文字按钮 */
+  .list-head { padding-top: 0; }
+  .list-head-row { min-height: 36px; margin-bottom: 4px; }
+  .jump-bottom {
+    min-height: 36px;
+    margin: -4px -6px -4px 0;
+    padding: 0 8px;
+    font-size: 12.5px;
+  }
+  .card-foot .btn-quiet { min-height: 36px; }
+  .clean-failed { min-height: 36px; margin-bottom: -4px; }
+}
+/* 窄屏：操作按钮独占一行，让承载剪切面板的信息列拿满剩余宽度。 */
 @media (max-width: 480px) {
-  li.seg { gap: 2px var(--sp-2); }
-  .seg-actions { grid-column: 1 / -1; justify-content: flex-end; }
-  .seg-act { min-height: 40px; padding: 0 10px; font-size: 13px; }
+  .seg-actions { grid-column: 1 / -1; }
   /* 位率行改为标签一行、下拉一行：16px 的触控字号不会再压住「MP3 位率」标签 */
   .opt-row-select { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); padding: var(--sp-3) 0; }
   .opt-row-select .opt-label { grid-column: 1; }
@@ -1559,14 +1855,16 @@ footer a:hover { color: var(--tint); text-decoration: underline; }
   .opt-row { grid-template-columns: 80px minmax(0, 1fr) auto; gap: var(--sp-2); }
   .trim-row { grid-template-columns: 28px minmax(0, 1fr) 60px; gap: 6px; }
   .trim-num { width: 60px; }
-  li.seg { padding: var(--sp-3) var(--sp-3); }
-  .action-summary { font-size: 12px; }
-  .btn-xl { padding: 15px var(--sp-3); font-size: 17px; }
+  li.seg { padding: 9px 10px 10px 6px; }
+  .seg-actions { gap: 5px; }
+  .seg-act { padding: 0 2px; font-size: 12px; }
   /* 上面的 .opt-row 三列规则特异性相同且更靠后，这里重申位率行仍为单列 */
   .opt-row-select { grid-template-columns: minmax(0, 1fr); }
-  .quick-steps { gap: 4px; }
-  .quick-steps li { padding: 7px 6px; font-size: 12px; gap: 4px; }
-  .tool-tile b { font-size: 16px; }
+  .quick-steps { gap: 2px 10px; }
+  .quick-steps li { font-size: 12px; }
+  .tool-row { grid-template-columns: 34px minmax(0, 1fr); gap: 6px; }
+  .tool-tile { font-size: 14.5px; padding: 0 4px; }
+  .tool-tile-quiet { padding: 0 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
@@ -1671,8 +1969,8 @@ SOFTWARE.
 <body>
 <div class="wrap">
 
-  <!-- 头部：名称 → 一句话作用 → 三步导览 → 隐私承诺 -->
-  <header class="app-header">
+  <!-- 头部：名称 → 三步导览 → 隐私承诺 -->
+  <header class="app-header" id="appTop">
     <div class="app-identity">
       <span class="app-mark" aria-hidden="true"><i></i><i></i><i></i></span>
       <div class="app-identity-text">
@@ -1680,16 +1978,15 @@ SOFTWARE.
         <p class="app-subtitle">多段录音，一键合并</p>
       </div>
     </div>
-    <p class="app-intro">支持重复、随机排序和格式转换。本地处理，无需注册。</p>
-    <!-- 三步导览：与下方三张卡片的标题一一对应 -->
+    <!-- 三步导览：与下方三张卡片的标题一一对应；轻量文字导航，不抢卡片层级 -->
     <ol class="quick-steps" aria-label="三步完成">
       <li><b aria-hidden="true">1</b><span>导入音频</span></li>
       <li><b aria-hidden="true">2</b><span>重复与排序</span></li>
       <li><b aria-hidden="true">3</b><span>合成与保存</span></li>
     </ol>
     <div class="privacy-row">
-      <span class="privacy-chip">不上传 · 支持离线使用</span>
-      <a class="header-link" href="guide.html">详细说明 →</a>
+      <span class="privacy-chip">本地处理 · 文件不会上传</span>
+      <a class="header-link" href="guide.html">使用指南</a>
     </div>
   </header>
 
@@ -1700,26 +1997,26 @@ SOFTWARE.
         <span class="step-badge" aria-hidden="true">1</span>
         <div class="card-head-text">
           <h2 id="step1Title">导入音频</h2>
-          <p class="card-desc">选择一个或多个音频文件，也可以直接录音。</p>
+          <p class="card-desc">选择音频文件，或直接录音。</p>
         </div>
       </div>
       <div class="card-body">
-        <div class="btn-row">
+        <div class="import-actions">
           <!-- label[for] 原生激活 file input：iOS WKWebView（Chrome/Edge/Firefox on iOS 均强制使用）
                不响应 JS 对 display:none 的 input 的程序化 click()，必须走 label 关联 + 视觉隐藏 -->
-          <label class="btn primary btn-xl" id="btnImport" for="fileInput">＋ 选择音频文件</label>
-          <button class="btn ghost btn-xl" id="btnRecord" type="button">🎙 开始录音</button>
+          <label class="btn primary btn-xl" id="btnImport" for="fileInput" role="button" tabindex="0">＋ 选择音频文件</label>
+          <button class="btn secondary btn-record" id="btnRecord" type="button">开始录音</button>
         </div>
-        <input type="file" id="fileInput" class="file-input-hidden" accept="audio/*,video/mp4,video/quicktime,video/x-m4v,.mp3,.m4a,.mp4,.mov,.m4v,.aac,.wav,.webm,.ogg,.flac" multiple>
+        <input type="file" id="fileInput" class="file-input-hidden" tabindex="-1" accept="audio/*,video/mp4,video/quicktime,video/x-m4v,.mp3,.m4a,.mp4,.mov,.m4v,.aac,.wav,.webm,.ogg,.flac" multiple>
         <!-- 兼容模式：部分国产内核（X5/夸克/UC/厂商自带）对 accept 过滤有已知 bug，
              会显示"没有音频文件"或直接不弹窗；此入口不过滤格式，选中后照常解码校验 -->
-        <input type="file" id="fileInputAny" class="file-input-hidden" multiple>
-        <label class="alt-import" for="fileInputAny" id="btnImportAny">无法找到音频文件？可以尝试选择「不过滤格式」。</label>
-        <div class="rec-indicator">
+        <input type="file" id="fileInputAny" class="file-input-hidden" tabindex="-1" multiple>
+        <label class="alt-import" for="fileInputAny" id="btnImportAny" role="button" tabindex="0">找不到音频文件？尝试兼容模式</label>
+        <div class="rec-indicator" id="recIndicator" aria-live="polite">
           <span class="rec-dot" id="recordDot" hidden></span>
           <span id="recordTime"></span>
         </div>
-        <p class="tip-line">手机录音通常保存在「语音备忘录」或「录音机」中。也可以选择设备中已有的音频文件。</p>
+        <p class="tip-line">录音通常保存在「语音备忘录」或「录音机」，也可以直接选择已有音频。</p>
       </div>
     </section>
 
@@ -1729,38 +2026,56 @@ SOFTWARE.
         <span class="step-badge" aria-hidden="true">2</span>
         <div class="card-head-text">
           <h2 id="step2Title">重复与排序</h2>
-          <p class="card-desc">重复：按当前顺序重复整个片段列表。随机排序：随机调整片段顺序。</p>
+          <p class="card-desc">按当前顺序重复，或随机调整片段顺序。</p>
         </div>
-        <span class="count" id="listCount">0 段</span>
       </div>
 
-      <!-- 三个大方块按钮：一个按钮一个动作，下方小字写结果 -->
-      <div class="card-tools">
-        <button class="tool-tile" id="btnDup5" type="button">
-          <b>重复 5 次</b><span>总时长 ×5</span>
-        </button>
-        <button class="tool-tile" id="btnDup10" type="button">
-          <b>重复 10 次</b><span>总时长 ×10</span>
-        </button>
-        <button class="tool-tile" id="btnShuffle" type="button">
-          <b>随机排序</b><span>随机调整顺序</span>
-        </button>
-        <button class="tool-tile" id="btnFill40" type="button">
-          <b>补够 40 分钟</b><span>末段使用完整原文件</span>
-        </button>
-        <button class="tool-tile" id="btnFill60" type="button">
-          <b>补够 60 分钟</b><span>末段使用完整原文件</span>
-        </button>
+      <!-- 批量操作分组：重复 / 补足 / 顺序。核心操作并排，随机排序降低视觉权重。 -->
+      <div class="card-tools" role="group" aria-label="批量操作">
+        <div class="tool-row">
+          <span class="tool-label" id="toolRepeatLabel">重复</span>
+          <div class="tool-actions" role="group" aria-labelledby="toolRepeatLabel">
+            <button class="tool-tile" id="btnDup5" type="button" title="按当前顺序把整个列表重复 5 次">重复 5 次</button>
+            <button class="tool-tile" id="btnDup10" type="button" title="按当前顺序把整个列表重复 10 次">重复 10 次</button>
+          </div>
+        </div>
+        <div class="tool-row">
+          <span class="tool-label" id="toolFillLabel">补足</span>
+          <div class="tool-actions" role="group" aria-labelledby="toolFillLabel">
+            <button class="tool-tile" id="btnFill40" type="button" title="按当前顺序补到 40 分钟，末段使用完整原文件">补够 40 分钟</button>
+            <button class="tool-tile" id="btnFill60" type="button" title="按当前顺序补到 60 分钟，末段使用完整原文件">补够 60 分钟</button>
+          </div>
+        </div>
+        <div class="tool-row tool-row-quiet">
+          <span class="tool-label" id="toolOrderLabel">顺序</span>
+          <div class="tool-actions tool-actions-single" role="group" aria-labelledby="toolOrderLabel">
+            <button class="tool-tile tool-tile-quiet" id="btnShuffle" type="button" title="随机调整片段顺序">随机排序</button>
+          </div>
+        </div>
       </div>
-      <p class="tip-line tip-line-tight">重复操作可以叠加；「补够」按当前顺序补到目标时长，最后一段使用完整原文件收尾。</p>
+      <p class="tool-note">补够按当前顺序追加到目标时长，最后一段使用完整原文件收尾。</p>
 
       <div class="card-body card-body-flush">
-        <!-- 按钮直接写中文，不靠图标猜；拖动把手单独说明 -->
-        <p class="list-legend" id="listLegend">点击片段右侧按钮，可试听、剪切、复制或删除。拖动左侧手柄可调整片段顺序。</p>
+        <!-- 列表标题栏：左侧标题 + 数量/总时长，右侧轻量「跳至底部」辅助按钮。
+             空列表时整栏由 renderList 隐藏；按钮是否显示由最后一个有效片段是否完整可见决定。 -->
+        <div class="list-head" id="listHead" hidden>
+          <div class="list-head-row">
+            <div class="list-head-text">
+              <h3 class="list-title">音频片段</h3>
+              <span class="list-meta" id="listCount">0 段</span>
+            </div>
+            <button class="jump-bottom" id="btnJumpBottom" type="button" aria-label="跳转到最后一个音频片段" aria-controls="segmentList" hidden>↓ 跳至底部</button>
+          </div>
+          <!-- 按钮直接写中文，不靠图标猜；拖动把手单独说明 -->
+          <p class="list-legend" id="listLegend">点击片段右侧按钮，可试听、剪切、复制或删除。拖动左侧手柄可调整片段顺序。</p>
+          <button class="clean-failed" id="btnRemoveFailed" type="button" hidden></button>
+        </div>
         <ul class="seg-list" id="segmentList"></ul>
       </div>
       <div class="card-foot" id="listFoot">
-        <button class="btn ghost" id="btnClear" type="button">清空列表</button>
+        <button class="btn-quiet btn-clear-list" id="btnClear" type="button">清空列表</button>
+        <!-- 底部辅助导航：距页首 24px 内隐藏；点击平滑回到页面顶部（减弱动态时即时定位） -->
+        <button class="btn-quiet btn-back-top" id="btnBackTop" type="button" aria-label="回到页面顶部" aria-controls="appTop" hidden>↑ 回到顶部</button>
       </div>
     </section>
 
@@ -1774,13 +2089,14 @@ SOFTWARE.
         </div>
       </div>
       <div class="card-body">
-        <p class="tip-line tip-line-top">WAV 无损、合成最快；体积约 10 MB/分钟，发微信前可在「高级设置」改用 MP3。</p>
-        <!-- 高级设置与下方操作提示合并为一个分组：两条分开的灰底会黏在一起 -->
+        <p class="tip-line tip-line-top">默认 WAV：无损、合成最快，约 10 MB/分钟；发微信可在「高级设置」改用 MP3。</p>
+        <!-- 高级设置与底部操作提示同属一个分组；只保留细分隔线，不叠多层灰底 -->
         <div class="adv-group">
         <details class="adv">
-          <summary>⚙️ 高级设置</summary>
+          <summary>高级设置</summary>
           <div class="adv-body">
-            <div class="opt-group">
+            <section class="opt-section" aria-label="音频输出设置">
+              <p class="opt-section-title">音频输出</p>
               <div class="opt-row">
                 <label class="opt-label">输出格式</label>
                 <div class="seg-control" id="formatGroup">
@@ -1804,14 +2120,6 @@ SOFTWARE.
                 <input type="range" id="gapRange" min="0" max="3" step="0.1" value="0">
                 <output id="gapValue">0.0 秒</output>
               </div>
-              <div class="opt-row opt-row-theme">
-                <span class="opt-label">外观</span>
-                <div class="seg-control" id="themeGroup" role="group" aria-label="外观主题">
-                  <button type="button" class="seg-btn" data-theme-opt="auto">自动</button>
-                  <button type="button" class="seg-btn" data-theme-opt="light">浅色</button>
-                  <button type="button" class="seg-btn" data-theme-opt="dark">深色</button>
-                </div>
-              </div>
               <label class="checkbox-row" for="normalizeChk">
                 <input type="checkbox" id="normalizeChk" checked>
                 <span class="check-text">
@@ -1819,7 +2127,18 @@ SOFTWARE.
                   <span class="check-sub">适用于不同片段音量差异较大的情况。</span>
                 </span>
               </label>
-            </div>
+            </section>
+            <section class="opt-section" aria-label="界面外观设置">
+              <p class="opt-section-title">界面外观</p>
+              <div class="opt-row opt-row-theme">
+                <span class="opt-label">主题</span>
+                <div class="seg-control" id="themeGroup" role="group" aria-label="外观主题">
+                  <button type="button" class="seg-btn" data-theme-opt="auto">自动</button>
+                  <button type="button" class="seg-btn" data-theme-opt="light">浅色</button>
+                  <button type="button" class="seg-btn" data-theme-opt="dark">深色</button>
+                </div>
+              </div>
+            </section>
             <p class="hint" id="formatHint"></p>
             <p class="hint" id="sizeEst"></p>
           </div>
@@ -1886,7 +2205,10 @@ SOFTWARE.
     <div class="action-inner">
       <div class="action-text">
         <p class="coach" id="coach">请先导入音频</p>
-        <span class="action-summary" id="actionSummary"></span>
+        <div class="action-meta">
+          <span class="action-summary" id="actionSummary"></span>
+          <button class="action-undo" id="btnUndoDelete" type="button" aria-label="撤销删除" hidden>撤销</button>
+        </div>
       </div>
       <button class="btn primary btn-xl btn-merge" id="btnMerge" type="button">合成一个文件</button>
     </div>
@@ -2244,7 +2566,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
   'use strict';
 
   /** 版本唯一权威值（README / 界面页脚 / package.json 均以此为源） */
-  var APP_VERSION = '1.0.0';
+  var APP_VERSION = '1.1.0';
 
   var DEFAULTS = {
     targetSampleRate: 44100, // 统一输出采样率（Hz）
@@ -3965,12 +4287,39 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     mergedUrl: null,
     mergedExt: 'mp3',
     recordPending: false, // 录音权限请求进行中（防止连点产生多个 MediaRecorder/流）
+    resultSaved: false,   // 当前合成结果是否已触发过保存/分享/保存链接（用于离开页面提醒）
     serverReady: false    // 是否检测到局域网下载服务（tools/serve.js）
+  };
+
+  /* 目标时长提示：仅做文案提醒，不拦截合成（应用也用于非 40 分钟场景）。 */
+  var GOAL_MINUTES = 40;
+  var GOAL_SECONDS = GOAL_MINUTES * 60;
+  var WAV_LARGE_BYTES = 100 * 1024 * 1024; // 超过 100 MB 时在体积估算处建议改用 MP3
+  var BITRATES = [96, 128, 192, 256, 320];
+  var PREF_KEYS = {
+    format: 'aml-format',
+    bitrate: 'aml-bitrate',
+    gap: 'aml-gap',
+    normalize: 'aml-normalize'
   };
 
   // 拖拽排序状态（pointer events，一套代码兼容鼠标与触摸）
   var segDrag = null; // {id, li, pointerId}
   var pendingRender = false; // 拖拽期间被推迟的列表重建
+
+  /* 「↓ 跳至底部」辅助导航：只滚动到最后一个有效片段，不改数据/顺序/列表。
+     scroll/resize 监听仅在存在有效目标时挂载，空列表或全失败时立即解绑并清理待执行帧。 */
+  var jumpTargetLi = null;
+  var jumpListening = false;
+  var jumpRafId = 0;
+  var BACK_TOP_EPS = 24; // 距页首 24px 内视为已在顶部，「↑ 回到顶部」隐藏
+
+  /* 单条删除撤销：保留被删片段与原索引；新的列表结构改动会清掉过期撤销。
+     解码中的片段不进入撤销（避免与活动解码/队列竞态）。 */
+  var undoDelete = null; // { seg, index, timer }
+  var UNDO_TIMEOUT = 5000;
+  var RESULT_CLEARED_MSG = '列表已改动，上次合成结果已清除，请重新合成';
+  var resultClearedUntil = 0; // 短暂保持「结果已清除」提示，避免紧随其后的异步解码重绘把它冲掉
 
   /* 解码队列：最多两路并发。decodeAudioData 的等待时间占导入耗时的大头，
    * 串行执行时解码器在等 I/O 与元数据，CPU 是空闲的；但 PCM 与 AudioBuffer
@@ -4105,6 +4454,14 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     var m = Math.floor(sec / 60);
     var s = sec % 60;
     return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  /** 与「合计」使用同一套四舍五入后的整秒，避免出现「合计 40:00 · 还差 0:01」的矛盾文案 */
+  function goalProgressText(totalSec) {
+    var whole = Math.round(totalSec || 0);
+    if (whole <= 0) return '';
+    if (whole >= GOAL_SECONDS) return '已满足 ' + GOAL_MINUTES + ' 分钟';
+    return '还差 ' + fmtTime(GOAL_SECONDS - whole) + ' 到 ' + GOAL_MINUTES + ' 分钟';
   }
 
   function fmtSize(bytes) {
@@ -4457,6 +4814,10 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
 
   function setBusy(busy) {
     state.busy = busy;
+    if (busy) {
+      clearUndoDelete(); // 合成期间所有删除/撤销入口关闭
+      resultClearedUntil = 0; // 进入新一轮合成，清掉上一轮「结果已清除」提示窗口
+    }
     $('btnImport').classList.toggle('disabled', busy);
     // 兼容模式入口也必须锁：它是 label[for=fileInputAny]，不加 disabled 时
     // 合并中仍可选文件并入列，绕过主按钮的 pointer-events:none 保护
@@ -4499,9 +4860,11 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       return;
     }
     /* 按钮上不写格式：格式在「高级设置」里，默认 WAV。
-       目标用户只需要知道"按一下会合成一个文件"。 */
+       目标用户只需要知道"按一下会合成一个文件"。
+       有无法读取的片段时合并必然被拒绝，直接禁用并把原因交给底栏提示。 */
     btn.textContent = '合成一个文件';
-    btn.disabled = state.segments.length === 0;
+    var hasFailed = state.segments.some(function (s) { return s.failed; });
+    btn.disabled = state.segments.length === 0 || hasFailed;
   }
 
   function cancelMerge() {
@@ -4683,6 +5046,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       refuse('已达到 ' + MAX_SEGMENTS + ' 个片段上限。可以先合成现有片段，再重新导入合成后的文件');
       return;
     }
+    clearUndoDelete(); // 列表结构改变，旧的删除撤销位置不再可靠
     var copy = makeSegmentCopy(seg, seg.name + ' 副本');
     state.segments.push(copy);
     if (copy.released) {
@@ -4724,6 +5088,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       return;
     }
 
+    clearUndoDelete(); // 重复操作会重建列表结构
     stopSegPlayback();
     var failed = state.segments.filter(function (s) { return s.failed; });
     var next = [];
@@ -4802,6 +5167,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       acc += closes ? Math.max(eff, src.duration || 0) : eff;
     }
 
+    clearUndoDelete(); // 整体复制/补够会重建列表结构
     stopSegPlayback();
     var copies = plan.map(function (src, idx) {
       var copy = makeSegmentCopy(src);
@@ -4858,6 +5224,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       usable[0] = usable[1];
       usable[1] = t2;
     }
+    clearUndoDelete(); // 随机排序会改变原索引
     stopSegPlayback();
     state.segments = usable.concat(failed);
     renderList();
@@ -4922,6 +5289,8 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       added.push(seg);
     });
     if (!added.length) return;
+    clearUndoDelete(); // 新导入改变列表，旧撤销作废
+    resultClearedUntil = 0; // 全新导入开始，不再延续上一轮「结果已清除」提示
     renderList();
     setStatus('已加入 ' + added.length + ' 个文件，正在读取（' + added[0].name + '）…');
     added.forEach(function (seg) { decodeQueue.push(seg); });
@@ -5604,15 +5973,115 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       setStatus('当前正在合成，请先取消合成后再调整片段列表', true);
       return;
     }
-    var seg = state.segments.find(function (s) { return s.id === id; });
-    if (seg && state.playingId === id) stopSegPlayback();
-    if (seg && seg.url) { URL.revokeObjectURL(seg.url); seg.url = null; }
+    var idx = -1;
+    for (var i = 0; i < state.segments.length; i++) {
+      if (state.segments[i].id === id) { idx = i; break; }
+    }
+    if (idx < 0) return;
+    var seg = state.segments[idx];
+    clearUndoDelete(); // 新删除覆盖旧撤销
+    var hadResult = !!state.mergedBlob && !$('resultBox').hidden;
+    var canUndo = !seg.decoding; // 正在读取的片段不进入撤销，避免与解码队列竞态
+    if (state.playingId === id) stopSegPlayback();
+    if (seg.url) { URL.revokeObjectURL(seg.url); seg.url = null; }
     // 仍在排队、或正在解码的片段一并标记：否则解码完成后仍会写状态栏/重渲染，
     // 让用户看到"已解码「已删除的片段」"这种幽灵提示。
-    if (seg) seg.removed = true;
+    seg.removed = true;
     decodeQueue = decodeQueue.filter(function (q) { return q.id !== id; });
-    state.segments = state.segments.filter(function (s) { return s.id !== id; });
+    state.segments.splice(idx, 1);
+    if (canUndo) undoDelete = { seg: seg, index: idx, timer: 0 };
     renderList();
+    if (canUndo) {
+      showUndoDelete(seg, hadResult);
+    } else if (!hadResult) {
+      setStatus('已删除「' + seg.name + '」');
+      flashCoach('已删除「' + seg.name + '」', false);
+    }
+  }
+
+  /* ---------------- 删除撤销 / 失败片段批量清理 ---------------- */
+  function hideUndoUi() {
+    var btn = $('btnUndoDelete');
+    if (btn) btn.hidden = true;
+    document.documentElement.classList.remove('has-undo');
+  }
+
+  /** 清掉待撤销状态（不做列表重绘；由调用方随后 renderList / updateActionBar） */
+  function clearUndoDelete() {
+    if (undoDelete && undoDelete.timer) clearTimeout(undoDelete.timer);
+    undoDelete = null;
+    hideUndoUi();
+  }
+
+  function expireUndoDelete() {
+    if (!undoDelete) return;
+    undoDelete = null;
+    hideUndoUi();
+    // 撤销窗口已过：若状态栏还停在「可撤销」，同步改成已确认，避免误导
+    if ($('status').textContent.indexOf('可撤销') >= 0) setStatus('删除已确认');
+    if (state.segments.length === 0) {
+      updateStepStates();
+      $('actionBar').hidden = true;
+      updateCoach();
+    } else {
+      updateActionBar();
+    }
+  }
+
+  function showUndoDelete(seg, hadResult) {
+    var btn = $('btnUndoDelete');
+    var shortName = seg.name && seg.name.length > 16 ? seg.name.slice(0, 15) + '…' : (seg.name || '片段');
+    btn.setAttribute('aria-label', '撤销删除「' + (seg.name || '片段') + '」');
+    btn.hidden = false;
+    document.documentElement.classList.add('has-undo');
+    resultClearedUntil = 0; // 删除提示合并了「结果已清除」，不再单独续期
+    undoDelete.timer = setTimeout(expireUndoDelete, UNDO_TIMEOUT);
+    if (hadResult) {
+      var msg = '上次结果已清除；已删除「' + shortName + '」，可撤销';
+      setStatus(msg, true);
+      flashCoach(msg, true);
+    } else {
+      setStatus('已删除「' + shortName + '」，可撤销');
+      flashCoach('已删除「' + shortName + '」', false);
+    }
+  }
+
+  function undoDeleteSegment() {
+    if (state.busy) {
+      refuse('当前正在合成，请先取消合成后再撤销');
+      return;
+    }
+    if (!undoDelete) return;
+    var item = undoDelete;
+    if (item.timer) clearTimeout(item.timer);
+    undoDelete = null;
+    hideUndoUi();
+    item.seg.removed = false;
+    var idx = Math.max(0, Math.min(item.index, state.segments.length));
+    state.segments.splice(idx, 0, item.seg);
+    renderList();
+    var restoredName = item.seg.name && item.seg.name.length > 16 ? item.seg.name.slice(0, 15) + '…' : (item.seg.name || '片段');
+    setStatus('已恢复「' + item.seg.name + '」');
+    flashCoach('已恢复「' + restoredName + '」');
+  }
+
+  function removeFailedSegments() {
+    if (state.busy) {
+      refuse('当前正在合成，请先取消合成后再清理片段');
+      return;
+    }
+    var failed = state.segments.filter(function (s) { return s.failed; });
+    if (!failed.length) return;
+    clearUndoDelete();
+    failed.forEach(function (s) {
+      s.removed = true;
+      if (s.url) { URL.revokeObjectURL(s.url); s.url = null; }
+    });
+    decodeQueue = decodeQueue.filter(function (q) { return !q.removed; });
+    state.segments = state.segments.filter(function (s) { return !s.failed; });
+    renderList();
+    setStatus('已移除 ' + failed.length + ' 个无法读取的片段');
+    flashCoach('已移除 ' + failed.length + ' 个无法读取的片段');
   }
 
   /* ---------------- 片段试听 ---------------- */
@@ -5671,7 +6140,39 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     }
   }
 
-  function setFormat(fmt) {
+  /* ---------------- 输出偏好记忆 ----------------
+   * 首次访问仍默认 WAV；只有用户手动切换后才写入 localStorage，下次打开沿用。
+   * 读取时严格校验取值与当前浏览器编码能力，脏数据/不可用编码回退默认值。 */
+  function readPref(key) {
+    try { return window.localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function writePref(key, value) {
+    try { window.localStorage.setItem(key, value); } catch (e) { /* 隐私模式：仅本次生效 */ }
+  }
+  function canEncodeFormat(fmt) {
+    if (fmt === 'mp3') return !!(window.lamejs && typeof window.lamejs.Mp3Encoder === 'function');
+    if (fmt === 'm4a') return !!state.m4aSupported;
+    return fmt === 'wav';
+  }
+  function loadOutputPrefs() {
+    var fmt = readPref(PREF_KEYS.format);
+    if (fmt !== 'wav' && fmt !== 'mp3' && fmt !== 'm4a') fmt = 'wav';
+    if (!canEncodeFormat(fmt)) fmt = 'wav';
+    var br = parseInt(readPref(PREF_KEYS.bitrate), 10);
+    if (BITRATES.indexOf(br) < 0) br = 128;
+    state.bitrate = br;
+    $('bitrateSel').value = String(br);
+    var rawGap = readPref(PREF_KEYS.gap);
+    var gap = rawGap === null ? 0 : parseFloat(rawGap);
+    if (!isFinite(gap) || gap < 0 || gap > 3) gap = 0;
+    gap = Math.round(gap * 10) / 10; // 对齐 0.1 步长，避免浮点尾数写回
+    $('gapRange').value = String(gap);
+    $('gapValue').textContent = gap.toFixed(1) + ' 秒';
+    $('normalizeChk').checked = readPref(PREF_KEYS.normalize) !== '0'; // 默认开启
+    setFormat(fmt);
+  }
+
+  function setFormat(fmt, persist) {
     if (state.busy) return; // 合并期间格式已由 plan/编码器固定，禁止切换
     if (fmt === 'm4a' && !state.m4aSupported) return;
     state.format = fmt;
@@ -5683,6 +6184,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     updateFormatHint();
     updateSizeEstimate();
     updateMergeButton();
+    if (persist) writePref(PREF_KEYS.format, fmt);
   }
 
   /**
@@ -5731,9 +6233,14 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     if (state.format === 'wav') bytes = dur * rate * channels * 2;  // 16bit × 实际声道数
     else if (state.format === 'mp3') bytes = dur * state.bitrate * 1000 / 8;
     else bytes = dur * 128000 / 8;                                    // M4A 按 128kbps 估
-    $('sizeEst').textContent = '预计约 ' + fmtSize(bytes) +
+    var text = '预计约 ' + fmtSize(bytes) +
       '（' + Math.round(rate / 1000) + 'kHz · ' + (channels === 1 ? '单声道' : '立体声') +
       ' · 当前 ' + state.segments.length + ' 段合计 ' + fmtTime(dur) + '）';
+    if (state.format === 'wav' && bytes > WAV_LARGE_BYTES) {
+      var mp3Bytes = dur * state.bitrate * 1000 / 8;
+      text += '。文件较大，发微信建议改用 MP3（预计约 ' + fmtSize(mp3Bytes) + '）';
+    }
+    $('sizeEst').textContent = text;
   }
 
   /* ---------------- 列表渲染 ---------------- */
@@ -5752,20 +6259,50 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       state.mergedUrl = null;
     }
     state.mergedBlob = null;
+    state.resultSaved = false;
     $('resultBox').hidden = true;
+  }
+
+  /** 列表改动 / 清空导致既有合成结果被丢弃时，在始终可见的底栏给出明确提示 */
+  function announceResultCleared() {
+    resultClearedUntil = Date.now() + 4000;
+    setStatus(RESULT_CLEARED_MSG, true);
+    flashCoach(RESULT_CLEARED_MSG, true);
+  }
+
+  /** 离开页面提醒：合成中，或已有成品但尚未保存/分享/生成保存链接 */
+  function hasUnsavedWork() {
+    return state.busy || (!!state.mergedBlob && !state.resultSaved);
+  }
+
+  function onBeforeUnload(e) {
+    if (!hasUnsavedWork()) return undefined;
+    e.preventDefault();
+    e.returnValue = '';
+    return '';
   }
 
   function updateActionBar() {
     var bar = $('actionBar');
     updateStepStates(); // 空列表时底栏隐藏，但步骤状态仍要更新
     if (state.segments.length === 0) {
-      bar.hidden = true;
+      if (!undoDelete) {
+        bar.hidden = true;
+        updateCoach();
+        return;
+      }
+      // 删除最后一个片段后的短暂撤销窗口：保留底栏，让「撤销」可点
+      bar.hidden = false;
+      $('actionSummary').textContent = '0 段 · 列表为空';
       updateCoach();
       return;
     }
     bar.hidden = false;
     var decoding = decodingCount();
-    var text = state.segments.length + ' 段 · 合计 ' + fmtTime(totalDuration());
+    var total = totalDuration();
+    var text = state.segments.length + ' 段 · 合计 ' + fmtTime(total);
+    var goal = goalProgressText(total); // 仅提示是否达到 40 分钟，不阻止合成
+    if (goal) text += ' · ' + goal;
     if (decoding > 0) text = '正在读取 ' + decoding + ' 个…（' + text + '）';
     $('actionSummary').textContent = text;
     updateCoach();
@@ -5803,6 +6340,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
   function updateCoach() {
     var p = $('coach');
     if (!p || coachTimer) return; // 临时提示优先，计时结束后自动回落
+    p.classList.remove('coach-error');
 
     if (state.busy) {
       p.textContent = '正在合成';   // 具体百分比由 setProgress 补上
@@ -5816,11 +6354,164 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       p.textContent = '正在读取音频，请稍候';
       return;
     }
+    if (state.segments.some(function (s) { return s.failed; })) {
+      p.textContent = '有片段无法读取，请删除后再合成';
+      p.classList.add('coach-error');
+      return;
+    }
     if (state.segments.length === 0) {
       p.textContent = '请先导入音频';
       return;
     }
     p.textContent = '点击「合成一个文件」开始处理';
+  }
+
+  /* ---------------- 「↓ 跳至底部」辅助导航 ---------------- */
+  /** 列表里最后一个有效片段行（跳过末尾的读取失败行） */
+  function findJumpTarget() {
+    var ul = $('segmentList');
+    if (!ul) return null;
+    for (var i = ul.children.length - 1; i >= 0; i--) {
+      var li = ul.children[i];
+      if (li.classList && li.classList.contains('seg') && !li.classList.contains('failed')) return li;
+    }
+    return null;
+  }
+
+  /** 目标行是否完整位于视口内且没有被底部固定栏遮挡 */
+  function isJumpTargetVisible() {
+    if (!jumpTargetLi || !document.documentElement.contains(jumpTargetLi)) return false;
+    var rect = jumpTargetLi.getBoundingClientRect();
+    var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    var bar = $('actionBar');
+    var barTop = (bar && !bar.hidden) ? bar.getBoundingClientRect().top : vh;
+    var limit = Math.min(barTop, vh) - 12; // 固定栏上方再留 12px，保证操作按钮也露出
+    return rect.top >= 0 && rect.bottom <= limit;
+  }
+
+  /** 只在显隐状态改变时写 DOM；不重排、不重建列表、不改片段数据 */
+  function updateJumpButtonVisibility() {
+    var btn = $('btnJumpBottom');
+    if (btn) {
+      var hide = !jumpTargetLi || isJumpTargetVisible();
+      if (btn.hidden !== hide) btn.hidden = hide;
+    }
+    var topBtn = $('btnBackTop');
+    if (topBtn) {
+      var foot = $('listFoot');
+      var y = window.pageYOffset || document.documentElement.scrollTop || 0;
+      var hideTop = !foot || foot.hidden || y <= BACK_TOP_EPS;
+      if (topBtn.hidden !== hideTop) topBtn.hidden = hideTop;
+    }
+  }
+
+  function cancelJumpCheck() {
+    if (!jumpRafId) return;
+    if (window.cancelAnimationFrame) window.cancelAnimationFrame(jumpRafId);
+    else clearTimeout(jumpRafId);
+    jumpRafId = 0;
+  }
+
+  /** 滚动/缩放高频事件合并到每帧最多一次几何读取 */
+  function scheduleJumpCheck() {
+    if (jumpRafId) return;
+    var run = function () {
+      jumpRafId = 0;
+      updateJumpButtonVisibility();
+    };
+    jumpRafId = window.requestAnimationFrame ? window.requestAnimationFrame(run) : setTimeout(run, 16);
+  }
+
+  function setJumpListeners(on) {
+    if (on === jumpListening) return;
+    jumpListening = on;
+    if (on) {
+      window.addEventListener('scroll', scheduleJumpCheck, false);
+      window.addEventListener('resize', scheduleJumpCheck, false);
+    } else {
+      window.removeEventListener('scroll', scheduleJumpCheck, false);
+      window.removeEventListener('resize', scheduleJumpCheck, false);
+      cancelJumpCheck();
+    }
+  }
+
+  /**
+   * 每次列表重建后同步目标与按钮状态（导入/复制/删除/重复/补够/排序/拖拽/清空都会走到）。
+   * 「回到顶部」位于列表底部，只要列表非空就可能随整页滚动，因此监听按列表存在与否挂载；
+   * 仅无有效跳转目标时只隐藏「跳至底部」，不提前解绑「回到顶部」需要的滚动检测。
+   */
+  function syncJumpButton() {
+    jumpTargetLi = findJumpTarget();
+    var btn = $('btnJumpBottom');
+    if (!jumpTargetLi) {
+      if (btn) btn.hidden = true;
+    }
+    if (state.segments.length === 0) {
+      var topBtn = $('btnBackTop');
+      if (topBtn) topBtn.hidden = true;
+      setJumpListeners(false);
+      return;
+    }
+    setJumpListeners(true);
+    updateJumpButtonVisibility();
+  }
+
+  /** 回到页面顶部：普通模式平滑滚动，减弱动态或旧内核直接定位；不改数据/列表/页面结构 */
+  function backToTop() {
+    var y = window.pageYOffset || document.documentElement.scrollTop || 0;
+    if (y <= BACK_TOP_EPS) {
+      updateJumpButtonVisibility();
+      return;
+    }
+    var reduce = false;
+    try {
+      reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (e) { /* 老内核无 matchMedia：按即时定位处理 */ }
+    var supportsSmooth = 'scrollBehavior' in document.documentElement.style;
+    if (supportsSmooth) {
+      window.scrollTo({ top: 0, left: 0, behavior: reduce ? 'auto' : 'smooth' });
+    } else {
+      window.scrollTo(0, 0);
+    }
+    scheduleJumpCheck(); // 即时定位（减弱动态）或平滑滚动期间都及时刷新显隐
+  }
+
+  function jumpToLastSegment() {
+    var target = jumpTargetLi;
+    if (!target || !document.documentElement.contains(target)) {
+      target = findJumpTarget();
+      jumpTargetLi = target;
+    }
+    if (!target) {
+      updateJumpButtonVisibility();
+      return;
+    }
+    if (isJumpTargetVisible()) {
+      updateJumpButtonVisibility();
+      return;
+    }
+
+    var reduce = false;
+    try {
+      reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (e) { /* 老内核无 matchMedia：按即时定位处理 */ }
+    var supportsSmooth = 'scrollBehavior' in document.documentElement.style;
+    if (supportsSmooth && typeof target.scrollIntoView === 'function') {
+      // 居中定位：无论目标行在列表末尾还是后面还有失败占位行，都完整露出且不贴底栏
+      target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+    } else {
+      /* 老内核不认 scrollIntoView 选项：保持整页自然滚动，手动把目标行居中到固定栏上方 */
+      var bar = $('actionBar');
+      var barH = (bar && !bar.hidden) ? bar.getBoundingClientRect().height : 0;
+      var vh = window.innerHeight || document.documentElement.clientHeight;
+      var visibleH = Math.max(180, vh - barH);
+      var rect = target.getBoundingClientRect();
+      var y = (window.pageYOffset || document.documentElement.scrollTop || 0) +
+        rect.top - Math.max(12, (visibleH - rect.height) / 2);
+      y = Math.max(0, Math.min(y, Math.max(0, document.documentElement.scrollHeight - vh)));
+      window.scrollTo(0, y);
+    }
+    scheduleJumpCheck(); // 即时定位（减弱动态）或平滑滚动期间都及时刷新显隐
   }
 
   /**
@@ -5839,6 +6530,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     if (listRenderTimer) { clearTimeout(listRenderTimer); listRenderTimer = null; }
     listRenderDirty = false;
     clearCoachFlash();
+    var hadResult = !keepResult && !!state.mergedBlob && !$('resultBox').hidden;
     if (!keepResult) hideResult();
     updateActionBar();
     updateSizeEstimate();
@@ -5851,17 +6543,27 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     /* 空列表时不显示"每行右边四个按钮…"和"清空列表"：没有行可操作，
        这两块只会让首屏更吵，也容易让人以为要先点"清空"。 */
     var noSeg = state.segments.length === 0;
+    $('listHead').hidden = noSeg;
     $('listLegend').hidden = noSeg;
     $('listFoot').hidden = noSeg;
+    var failedCount = 0;
+    state.segments.forEach(function (s) { if (s.failed) failedCount++; });
+    var cleanFailedBtn = $('btnRemoveFailed');
+    if (cleanFailedBtn) {
+      cleanFailedBtn.hidden = failedCount === 0;
+      cleanFailedBtn.textContent = failedCount > 0 ? '移除 ' + failedCount + ' 个无法读取的片段' : '';
+    }
 
-    if (state.segments.length === 0) {
+    if (noSeg) {
       ul.appendChild(el('li', 'empty', '暂无音频片段，请先导入音频。'));
       $('listCount').textContent = '0 段';
+      syncJumpButton();
+      if (hadResult) announceResultCleared();
       return;
     }
 
-    $('listCount').textContent =
-      state.segments.length + ' 段 · ' + fmtTime(totalDuration());
+    // 列表标题栏同时给出数量与总时长（与底部操作栏保持一致）
+    $('listCount').textContent = state.segments.length + ' 段 · 合计 ' + fmtTime(totalDuration());
 
     state.segments.forEach(function (seg, i) {
       var cls = 'seg';
@@ -5914,6 +6616,15 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
 
       ul.appendChild(li);
     });
+
+    syncJumpButton();
+    if (hadResult) {
+      announceResultCleared();
+    } else if (resultClearedUntil && Date.now() < resultClearedUntil) {
+      // 复制已释放 PCM 的片段会立刻解码并触发另一次列表重绘：保住刚给出的清除提示
+      setStatus(RESULT_CLEARED_MSG, true);
+      flashCoach(RESULT_CLEARED_MSG, true);
+    }
   }
 
   /** 片段元信息文本（含剪切范围提示） */
@@ -6004,10 +6715,24 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     if (!li) return;
     var meta = li.querySelector('.seg-meta');
     if (meta) meta.textContent = segMetaText(seg);
+    var start = typeof seg.trimStart === 'number' ? seg.trimStart : 0;
+    var end = typeof seg.trimEnd === 'number' ? seg.trimEnd : seg.duration;
+    /* 滑杆与数字框互为镜像：拖动滑杆时数字框同步更新，输入数字时滑杆同步移动。
+       正在编辑的那个输入框不覆写，避免打断用户输入小数点或中间值。 */
+    var panel = li.querySelector('.trim-panel');
+    if (panel) {
+      var shortClip = seg.duration > 0 && seg.duration < 1;
+      var digits = shortClip ? 3 : 1;
+      var inputs = panel.querySelectorAll('[data-trim]');
+      for (var i = 0; i < inputs.length; i++) {
+        var input = inputs[i];
+        if (input === document.activeElement) continue;
+        var v = input.dataset.trim === 'start' ? start : end;
+        input.value = input.classList.contains('trim-num') ? v.toFixed(digits) : String(v);
+      }
+    }
     var times = li.querySelector('[data-role="trim-times"]');
     if (times) {
-      var start = typeof seg.trimStart === 'number' ? seg.trimStart : 0;
-      var end = typeof seg.trimEnd === 'number' ? seg.trimEnd : seg.duration;
       times.textContent = fmtSec(start) + ' → ' + fmtSec(end) +
         '（保留 ' + fmtSec(Math.max(0, end - start)) + '）';
     }
@@ -6120,6 +6845,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       $('btnRecord').classList.add('recording');
       $('recordDot').hidden = false;
       $('recordTime').textContent = '0:00';
+      $('recIndicator').classList.add('is-recording');
       state.recordTimer = setInterval(function () {
         $('recordTime').textContent = fmtTime((Date.now() - state.recordStart) / 1000);
       }, 250);
@@ -6145,6 +6871,8 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     $('btnRecord').textContent = '开始录音';
     $('btnRecord').classList.remove('recording');
     $('recordDot').hidden = true;
+    $('recIndicator').classList.remove('is-recording');
+    $('recordTime').textContent = '';
     var mr = state.mediaRecorder;
     state.mediaRecorder = null;
     if (mr && mr.stream) {
@@ -6860,6 +7588,8 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     state.mergedBlob = blob;
     state.mergedUrl = null; // 延迟创建：只在用户点「试听」/「分享」时生成
     state.mergedExt = ext;
+    state.resultSaved = false; // 新结果尚未保存/分享，离开页面前应提醒
+    resultClearedUntil = 0;
     var player = $('resultAudio');
     try { player.pause(); } catch (e) { /* 忽略 */ }
     player.removeAttribute('src');
@@ -6868,8 +7598,6 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     $('resultName').value = todayDate();
     $('resultNameExt').textContent = '.' + ext;
     $('nameHint').textContent = '默认使用当天日期命名，可自行修改。文件扩展名会自动添加。';
-    $('resultMeta').textContent = '时长 ' + fmtTime(meta.durationSec) +
-      ' · 大小 ' + fmtSize(blob.size) + ' · ' + ext.toUpperCase();
     $('resultBox').hidden = false;
     /* Android 上原生分享面板会把音频当「歌曲」弹出播放器，且无法把文件直接
      * 分享到微信；隐藏「分享」按钮，只保留「保存到设备」。iOS/桌面仍显示分享。 */
@@ -6881,6 +7609,10 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     $('btnSaveFile').hidden = false;   // 复位：iOS 兜底时可能被临时隐藏过
     $('saveBox').hidden = !state.serverReady;
     var big = blob.size > 60 * 1024 * 1024;
+    var wavLarge = ext === 'wav' && blob.size > WAV_LARGE_BYTES;
+    $('resultMeta').textContent = '时长 ' + fmtTime(meta.durationSec) +
+      ' · 大小 ' + fmtSize(blob.size) + ' · ' + ext.toUpperCase() +
+      (wavLarge ? ' · 文件较大，发微信建议改用 MP3' : '');
     updateStepStates();
     $('coach').textContent = '合成完成，可以试听或保存';
     setStatus('合成完成，请试听并确认结果' +
@@ -6987,7 +7719,10 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
         var data = null;
         try { data = JSON.parse(xhr.responseText); } catch (e) { data = null; }
         if (xhr.status >= 200 && xhr.status < 300 && data && data.url) {
-          if (state.mergedBlob === blob) showSaveLink(data.url, data.name || filename, data.size || blob.size);
+          if (state.mergedBlob === blob) {
+            state.resultSaved = true; // 已生成可保存的直链，视为已完成导出交接
+            showSaveLink(data.url, data.name || filename, data.size || blob.size);
+          }
           finish(true);
         } else {
           setServerReady(false);
@@ -7068,6 +7803,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       setStatus('当前浏览器不支持保存，请改用系统浏览器（Chrome / Edge）打开本页', true);
       return;
     }
+    state.resultSaved = true; // 已交给浏览器下载管理器，离开页面不再重复警告
     if (isIOSDevice()) {
       showSaveLink(url, filename, size);
       $('saveHint').textContent = 'iOS 上若未自动保存，长按上方链接 →「下载链接文件」，' +
@@ -7116,16 +7852,16 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
      */
     if (navigator.share && !isAndroidDevice()) {
       try {
-        /* 直接用已有的 blob 构造 File，不再 fetch(blobURL)：
-         * 那条路会把整个结果在内存里再物化一份。OPFS 落盘的 File 没有 MIME type，
-         * 必须包一层补上，否则部分系统的 share 会拒绝。 */
-        var file = (src instanceof File && src.type)
-          ? src
-          : new File([src], filename, { type: mime });
+        /* 始终用用户当前文件名重新包装：OPFS 落盘结果是 File，内部名是
+         * audio-merge-<时间戳>；若直接复用该 File，重命名后的名称不会进入
+         * 系统分享面板。用已有 Blob/File 作 part 构造新 File 仍是零拷贝引用，
+         * 不经过 fetch(blobURL)，不会把整包再读进内存。 */
+        var file = new File([src], filename, { type: mime });
         // 大文件时原生面板要先把数据交出去，可能等几秒；没有提示容易被当成卡死
         setStatus('正在打开系统分享面板…' + (size > 60 * 1024 * 1024 ? '（文件较大，需等待几秒）' : ''));
         await navigator.share({ files: [file], title: '合成音频', text: filename });
         if (state.mergedBlob !== src) return; // 分享期间结果已被替换：不覆盖新结果的状态
+        state.resultSaved = true; // 系统分享面板已接手
         setStatus('已打开系统分享面板：选「存储到文件」即可保存到「文件」App');
         return;
       } catch (e) {
@@ -7139,6 +7875,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     if (state.mergedBlob !== src) return; // URL 可能已被 hideResult() revoke
     var anchorOk = downloadViaAnchor(url, filename);
     if (anchorOk && !isIOS) {
+      state.resultSaved = true; // 浏览器已接手下载
       setStatus('已开始保存：' + filename);
       return;
     }
@@ -7146,6 +7883,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     // 4) iOS 兜底：给出可操作路径，不再自动跳播放器
     if (isIOS) {
       showSaveLink(url, filename, size);
+      state.resultSaved = true; // 已列出可长按保存的链接与手动步骤，避免永久离页警告
       $('saveHint').textContent = 'iPhone 没能直接保存「' + filename + '」（' + fmtSize(size) + '）。' +
         '按顺序试：① 长按上面的链接 →「下载链接文件」；' +
         '② 回到上面点「分享」→ 在系统面板里选「存储到文件」；' +
@@ -7215,6 +7953,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       var order = {};
       ids.forEach(function (id, i) { order[id] = i; });
       state.segments.sort(function (a, b) { return order[a.id] - order[b.id]; });
+      clearUndoDelete(); // 手动拖动后旧删除索引作废
       renderList();
       setStatus('顺序已调整');
     }
@@ -7236,6 +7975,24 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     $('btnImport').addEventListener('click', function () {
       warmAudioPipeline(); // 文件选择器打开前预热（移动端选择器要数秒）
     });
+
+    /* 键盘可达性：label[for] 本身不在 Tab 顺序里，而视觉隐藏的 input 获得焦点时
+       看不见焦点框。让 label 可聚焦并在 Enter/Space 时触发同一个 input；
+       触摸与鼠标仍走原生 label[for] 激活，不影响 iOS WKWebView 的文件选择。 */
+    function bindFileKeyboard(labelId, inputId) {
+      var label = $(labelId), input = $(inputId);
+      if (!label || !input) return;
+      label.addEventListener('keydown', function (e) {
+        var key = e.key;
+        if (key !== 'Enter' && key !== ' ' && key !== 'Spacebar' && e.keyCode !== 13 && e.keyCode !== 32) return;
+        e.preventDefault();
+        if (state.busy || input.disabled) return;
+        if (labelId === 'btnImport') warmAudioPipeline();
+        input.click();
+      });
+    }
+    bindFileKeyboard('btnImport', 'fileInput');
+    bindFileKeyboard('btnImportAny', 'fileInputAny');
 
     $('fileInput').addEventListener('change', handleFilePick);
     // 兼容模式入口：部分国产内核（X5/夸克/UC/厂商自带）对 accept 过滤有 bug，
@@ -7274,6 +8031,10 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     $('btnShuffle').addEventListener('click', shuffleSegments);
     $('btnFill40').addEventListener('click', function () { fillToMinutes(40); });
     $('btnFill60').addEventListener('click', function () { fillToMinutes(60); });
+    $('btnJumpBottom').addEventListener('click', jumpToLastSegment);
+    $('btnBackTop').addEventListener('click', backToTop);
+    $('btnUndoDelete').addEventListener('click', undoDeleteSegment);
+    $('btnRemoveFailed').addEventListener('click', removeFailedSegments);
 
     $('btnClear').addEventListener('click', function () {
       if (state.busy) { // 合并中清空列表同样不影响进行中的合并，只会造成困惑
@@ -7287,6 +8048,8 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
         if (s.url) URL.revokeObjectURL(s.url);
       });
       state.segments = [];
+      clearUndoDelete();
+      resultClearedUntil = 0;
       hideResult();
       renderList();
       setStatus('已清空片段列表');
@@ -7349,12 +8112,14 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     $('formatGroup').addEventListener('click', function (e) {
       if (state.busy) return; // 事件层兜底，防止禁用状态被绕过
       var btn = e.target.closest('.seg-btn');
-      if (btn && !btn.disabled) setFormat(btn.dataset.fmt);
+      if (btn && !btn.disabled) setFormat(btn.dataset.fmt, true);
     });
 
     $('bitrateSel').addEventListener('change', function () {
       if (state.busy) { this.value = String(state.bitrate); return; }
-      state.bitrate = parseInt(this.value, 10) || 128;
+      var br = parseInt(this.value, 10);
+      state.bitrate = BITRATES.indexOf(br) >= 0 ? br : 128;
+      writePref(PREF_KEYS.bitrate, String(state.bitrate));
       updateSizeEstimate();
       updateFormatHint(); // 低位率的「反而更慢」提示需随选择实时刷新
     });
@@ -7369,6 +8134,21 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     $('gapRange').addEventListener('input', function () {
       $('gapValue').textContent = parseFloat(this.value).toFixed(1) + ' 秒';
     });
+    $('gapRange').addEventListener('change', function () {
+      var gap = parseFloat(this.value);
+      if (!isFinite(gap)) gap = 0;
+      gap = Math.max(0, Math.min(3, Math.round(gap * 10) / 10));
+      writePref(PREF_KEYS.gap, gap.toFixed(1));
+    });
+    $('normalizeChk').addEventListener('change', function () {
+      writePref(PREF_KEYS.normalize, this.checked ? '1' : '0');
+    });
+
+    /* 结果改名后需重新保存，恢复「未保存」离页提醒保护 */
+    $('resultName').addEventListener('input', function () {
+      if (state.mergedBlob) state.resultSaved = false;
+    });
+    window.addEventListener('beforeunload', onBeforeUnload);
   }
 
   /** 诊断面板用：把逐段增益压成一行 */
@@ -7393,7 +8173,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     try {
       bind();
       detectFormats();
-      setFormat('wav');
+      loadOutputPrefs(); // 首次默认 WAV；有显式保存的偏好时沿用并校验合法性
       syncThemeButtons(window.__AML_THEME__ ? window.__AML_THEME__.readPref() : 'auto');
       renderList();
       setStatus('点击「＋ 选择音频文件」导入音频。');
