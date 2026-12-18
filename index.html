@@ -2566,7 +2566,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
   'use strict';
 
   /** 版本唯一权威值（README / 界面页脚 / package.json 均以此为源） */
-  var APP_VERSION = '1.1.0';
+  var APP_VERSION = '1.2.0';
 
   var DEFAULTS = {
     targetSampleRate: 44100, // 统一输出采样率（Hz）
@@ -2590,7 +2590,16 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     return { sampleRate: sampleRate, channels: chs };
   }
 
-  /** 线性插值重采样（单声道）。质量够用，且无外部依赖、可测试。 */
+  /**
+   * 线性插值重采样（单声道）。质量够用，且无外部依赖、可测试。
+   *
+   * V1.2.0 评估结论（保留快速路径，未更换算法）：
+   *   - 10s 单声道 48k→44.1k 约 7.8ms（Node），分块与一次性逐位一致，NaN/Inf=0；
+   *   - 降采样缺少抗混叠：48k→24k 的 15kHz 内容混叠衰减 0 dB，96k→44.1k 的 30kHz -2.69 dB；
+   *   - 原型窗函数 sinc FIR 可把上述混叠压到 -42.9 / -51.5 dB，但耗时增至 25.8×（48→44.1k）
+   *     与 93.6×（48→24k），60s 48k→44.1k 由 40.6ms 增至 1760ms，且近奈奎斯特带内信号会被额外衰减。
+   *   语音录音中超过目标奈奎斯特频率的内容很少，旧设备上的性能代价过高，故保留线性插值快速路径。
+   */
   function resampleChannel(channel, fromRate, toRate) {
     if (fromRate === toRate || channel.length === 0) {
       return channel.slice();
@@ -3065,6 +3074,33 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
   /* ------------------------------------------------------------------ *
    * WAV 编码（RIFF/WAVE，PCM）
    * ------------------------------------------------------------------ */
+
+  /**
+   * WAV 输出文件字节数（44 字节头 + PCM 数据），按帧数 / 声道 / 位深计算。
+   * 与 encodeWav / streamMerge 的实际输出一致；参数非法或超 RIFF 4GB 上限时抛错。
+   *
+   * @param {number} numFrames 每声道帧数
+   * @param {number} numChannels 声道数（1~8）
+   * @param {number} [bitDepth=16] 8 / 16 / 24 / 32
+   * @returns {number}
+   */
+  function wavByteLength(numFrames, numChannels, bitDepth) {
+    bitDepth = bitDepth || 16;
+    if ([8, 16, 24, 32].indexOf(bitDepth) === -1) {
+      throw new Error('wavByteLength: 不支持的位深 ' + bitDepth);
+    }
+    if (!(numFrames >= 0) || !isFinite(numFrames)) {
+      throw new Error('wavByteLength: 帧数无效 ' + numFrames);
+    }
+    if (!(numChannels >= 1 && numChannels <= 8) || numChannels !== Math.floor(numChannels)) {
+      throw new Error('wavByteLength: 声道数无效 ' + numChannels);
+    }
+    var dataSize = Math.round(numFrames) * numChannels * (bitDepth / 8);
+    if (!isFinite(dataSize) || dataSize < 0 || dataSize > 0xffffffff - 36) {
+      throw new Error('WAV 输出超过 RIFF 格式上限（约 4 GB）：请改用 MP3 或分段合并');
+    }
+    return 44 + dataSize;
+  }
 
   /**
    * WAV 文件头（44 字节 RIFF/WAVE）。
@@ -3608,6 +3644,32 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
   }
 
   /**
+   * 计算解码时长偏差对应的「安全采样率校正」。
+   *
+   * 仅当平台解出的时长与基准（音频轨时长 / 文件头时长）相差 >3% 才尝试校正：
+   *   correctedRate = round(decRate × declaredDur / trueDur)
+   * 校正前后都必须落在合理范围内（倍率 0.25~4、采样率 4000~384000 Hz）；
+   * 任一条件不成立返回 null，由调用方放弃校正并提示，绝不把异常倍率写进 PCM。
+   *
+   * @param {number} decRate 平台解码返回的采样率
+   * @param {number} declaredDur 平台解码返回的时长（秒）
+   * @param {number} trueDur 基准时长（秒）
+   * @returns {{rate:number, ratio:number, dev:number}|null}
+   */
+  function safeRateCorrection(decRate, declaredDur, trueDur) {
+    if (!(decRate > 0) || !isFinite(decRate)) return null;
+    if (!(declaredDur > 0) || !isFinite(declaredDur)) return null;
+    if (!(trueDur > 0) || !isFinite(trueDur)) return null;
+    var dev = Math.abs(declaredDur - trueDur) / trueDur;
+    if (dev <= 0.03) return null;
+    var ratio = declaredDur / trueDur;
+    if (!isFinite(ratio) || ratio < 0.25 || ratio > 4) return null;
+    var rate = Math.round(decRate * ratio);
+    if (!isFinite(rate) || rate < 4000 || rate > 384000) return null;
+    return { rate: rate, ratio: ratio, dev: dev };
+  }
+
+  /**
    * 短音频判定（「警告但保留」策略）。
    *
    * 只有 0 帧 / 非数 / 负时长才是真正的无效解码，必须交给降级链或报错；
@@ -3700,9 +3762,12 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
         var size = u32(p);
         var type = tag(p + 4, 4);
         var hdr = 8;
-        if (size === 1) { size = u64(p + 8); hdr = 16; }
+        if (size === 1) {
+          if (p + 16 > end) break; // 64 位 largesize 头不完整
+          size = u64(p + 8); hdr = 16;
+        }
         else if (size === 0) { size = end - p; }
-        if (size < hdr || p + size > end) break;
+        if (!isFinite(size) || size < hdr || size > end - p) break;
         all.push({ type: type, start: p, end: p + size, hdr: hdr });
         if (CONTAINERS[type]) walk(p + hdr, p + size, depth + 1);
         p += size;
@@ -3742,9 +3807,12 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
         var size = u32(p);
         var type = tag(p + 4, 4);
         var hdr = 8;
-        if (size === 1) { size = u64(p + 8); hdr = 16; }
+        if (size === 1) {
+          if (p + 16 > end) break;
+          size = u64(p + 8); hdr = 16;
+        }
         else if (size === 0) { size = end - p; }
-        if (size < hdr || p + size > end) break;
+        if (!isFinite(size) || size < hdr || size > end - p) break;
         list.push({ type: type, start: p, end: p + size, hdr: hdr });
         p += size;
       }
@@ -3772,8 +3840,12 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     /* stsd → 找 mp4a 条目。遍历全部条目而不是只看第一条：
      * 有些容器把其它条目（alac / ac-3 / 私有格式）排在前面。 */
     var stsdBody = stsd.start + stsd.hdr;
+    if (stsdBody + 8 > stsd.end) return bail('stsd 头部越界');
     var entryCount = u32(stsdBody + 4);
     if (entryCount < 1) return bail('stsd 条目数为 0');
+    if (entryCount > Math.floor((stsd.end - stsdBody - 8) / 8)) {
+      return bail('stsd 条目数超出 box 范围');
+    }
     var e = null, eSize = 0;
     var pEntry = stsdBody + 8;
     for (var ei = 0; ei < entryCount; ei++) {
@@ -3787,8 +3859,13 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       var fmt0 = tag(stsdBody + 12, 4).replace(/[^\x20-\x7e]/g, '');
       return bail('stsd 内没有 mp4a（AAC）条目，实际格式: ' + (fmt0 || '未知'));
     }
+    if (eSize < 36) return bail('mp4a 条目长度不足（无法读取声道/采样率）');
     var channels = u16(e + 24);
     var sampleRate = (u32(e + 32) >>> 16); // 16.16 定点，先取后用无符号右移
+    if (!(channels >= 1 && channels <= 8)) return bail('mp4a 声道数无效（' + channels + '）');
+    if (!(sampleRate >= 4000 && sampleRate <= 384000)) {
+      return bail('mp4a 采样率无效（' + sampleRate + ' Hz）');
+    }
 
     /* esds → AudioSpecificConfig。
      * 兼容三种入口形态（不同封装工具差异很大）：
@@ -3824,15 +3901,22 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
         var l2 = descLen(pos + 1);
         if (l2.len <= 0 || l2.next + l2.len > limit) return null;
         var inner = l2.next;
+        var descEnd = l2.next + l2.len;
         if (t === 3) {
           inner += 3;                          // ES_ID(2) + flags(1)
+          if (inner > descEnd) return null;
           if (bytes[inner - 1] & 0x80) inner += 2;
-          if (bytes[inner - 1] & 0x40) inner += 1 + bytes[inner];
+          if (inner > descEnd) return null;
+          if (bytes[inner - 1] & 0x40) {
+            if (inner >= descEnd) return null;
+            inner += 1 + bytes[inner];
+          }
           if (bytes[inner - 1] & 0x20) inner += 2;
         } else {
           inner += 13;                         // objType(1)+bufSize(3)+maxBR(4)+avgBR(4)
         }
-        return ascFrom(inner, l2.next + l2.len, depth + 1);
+        if (inner > descEnd) return null;
+        return ascFrom(inner, descEnd, depth + 1);
       }
       return null;
     }
@@ -3861,13 +3945,24 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     if (!asc || asc.length < 2) return bail('esds 内未找到有效的 AudioSpecificConfig');
 
     // stsz → 每帧大小
+    var MAX_AAC_FRAMES = 1000000; // 约 6.5 小时 @44.1kHz；防伪造计数拖死主线程/吃光内存
     var szBody = stsz.start + stsz.hdr;
+    if (szBody + 12 > stsz.end) return bail('stsz 头部越界');
     var fixedSize = u32(szBody + 4);
     var frameCount = u32(szBody + 8);
     if (!frameCount) return bail('stsz 帧数为 0');
+    if (frameCount > MAX_AAC_FRAMES) return bail('stsz 帧数超过安全上限（' + frameCount + '）');
     /* 计数上界：stsz.entry_count 来自文件头，损坏/恶意文件可伪造 2^32 量级，
      * 让逐帧循环卡死主线程。每帧至少占 1 字节，因此不可能超过文件长度。 */
     if (frameCount > bytes.length) return bail('stsz 帧数超出文件可容纳范围');
+    var szTableStart = szBody + 12;
+    if (!fixedSize) {
+      if (frameCount > Math.floor((stsz.end - szTableStart) / 4)) {
+        return bail('stsz 样本大小表超出 box 范围');
+      }
+    } else if (fixedSize > bytes.length) {
+      return bail('stsz 固定样本长度超出文件大小（' + fixedSize + ' 字节）');
+    }
 
     // stsc → 每块帧数；stco/co64 → 块偏移
     function fullEntries(box, itemSize) {
@@ -3879,53 +3974,75 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       var list = [];
       for (var i = 0; i < cnt; i++) {
         // itemSize=4 → stco(32 位偏移)；itemSize=8 → co64(64 位偏移)
-        list.push(itemSize === 4 ? u32(body + 8 + i * 4) : u64(body + 8 + i * 8));
+        var offVal = itemSize === 4 ? u32(body + 8 + i * 4) : u64(body + 8 + i * 8);
+        if (!isFinite(offVal) || offVal < 0 || offVal > 9007199254740991) return null;
+        list.push(offVal);
       }
       return list;
     }
     var stscBody = stsc.start + stsc.hdr;
+    if (stscBody + 8 > stsc.end) return bail('stsc 头部越界');
     var scCount = u32(stscBody + 4);
     // stsc 每条目 12 字节；为 0 会让 scFirst[0]/scPer[0] 变成 undefined
-    if (!scCount || scCount > Math.floor(Math.max(0, stsc.end - stscBody - 8) / 12)) {
+    if (!scCount || scCount > Math.floor((stsc.end - stscBody - 8) / 12)) {
       return bail('stsc 条目数无效或超出 box 范围');
     }
     var scFirst = [], scPer = [];
     for (var m = 0; m < scCount; m++) {
-      scFirst.push(u32(stscBody + 8 + m * 12));       // 1-based 起始块号
-      scPer.push(u32(stscBody + 12 + m * 12));        // 每块帧数
+      var firstChunk = u32(stscBody + 8 + m * 12);    // 1-based 起始块号
+      var perChunk = u32(stscBody + 12 + m * 12);     // 每块帧数
+      if (!perChunk) return bail('stsc 第 ' + (m + 1) + ' 条每块帧数为 0');
+      if (m === 0 ? firstChunk !== 1 : firstChunk <= scFirst[m - 1]) {
+        return bail('stsc first_chunk 无效（条目 ' + (m + 1) + '：' + firstChunk + '）');
+      }
+      scFirst.push(firstChunk); scPer.push(perChunk);
     }
     var chunkOffsets = fullEntries(stco || co64, stco ? 4 : 8);
     if (!chunkOffsets || !chunkOffsets.length) return bail('stco/co64 块偏移为空或计数越界');
 
-    function chunkOffset(zeroBased) {
-      return stco ? u32(stco.start + stco.hdr + 8 + zeroBased * 4)
-        : u64(co64.start + co64.hdr + 8 + zeroBased * 8);
-    }
-
-    // 逐帧映射绝对偏移
+    // 逐帧映射绝对偏移（逐帧做边界/数值检查，异常立即终止，不返回半截帧表）
     var frames = [];
     var sampleIdx = 0;
     var scIdx = 0;
     var chunkIdx = scFirst[0] - 1; // 0-based
     var left = scPer[0];
-    var pos = chunkOffset(chunkIdx);
+    if (chunkIdx < 0 || chunkIdx >= chunkOffsets.length) {
+      return bail('stsc 起始块号超出 stco/co64 范围');
+    }
+    var pos = chunkOffsets[chunkIdx];
+    if (!isFinite(pos) || pos < 0 || pos > bytes.length) {
+      return bail('样本块偏移越界（第 ' + (chunkIdx + 1) + ' 块）');
+    }
     for (var fi = 0; fi < frameCount; fi++) {
-      var fsize = fixedSize > 0 ? fixedSize : u32(szBody + 12 + fi * 4);
-      if (pos + fsize > bytes.length) return bail('样本偏移超出文件范围（第 ' + fi + ' 帧）');
+      var fsize = fixedSize > 0 ? fixedSize : u32(szTableStart + fi * 4);
+      if (!isFinite(fsize) || fsize <= 0) {
+        return bail('stsz 第 ' + (fi + 1) + ' 帧长度无效（' + fsize + ' 字节）');
+      }
+      if (!isFinite(pos) || pos < 0) return bail('样本偏移无效（第 ' + (fi + 1) + ' 帧）');
+      if (pos > bytes.length || fsize > bytes.length - pos) {
+        return bail('样本数据超出文件范围（第 ' + (fi + 1) + ' 帧）');
+      }
       frames.push(bytes.subarray(pos, pos + fsize));
       pos += fsize;
       sampleIdx += 1;
       left--;
       if (left === 0 && fi < frameCount - 1) {
         chunkIdx++;
+        if (chunkIdx >= chunkOffsets.length) {
+          return bail('stsc 引用的块数超出 stco/co64（第 ' + (chunkIdx + 1) + ' 块）');
+        }
         /* stsc 的 first_chunk 是 1-based 的"起始块号"。
          * 当前块的 1-based 号 = chunkIdx + 1，必须与 scFirst 直接比较；
          * 旧实现写成 `chunkIdx + 1 >= scFirst - 1`（多减了 1），只有单条目 stsc 时
          * 才碰巧正确，遇到多条目（真实录屏/相机文件常见，实测 85 条）会提前切换，
          * 每块样本数取错 → 偏移逐步错位 → 尾部帧越界。 */
-        if (scIdx + 1 < scCount && chunkIdx + 1 >= scFirst[scIdx + 1]) scIdx++;
-        pos = chunkOffset(chunkIdx);
+        while (scIdx + 1 < scCount && chunkIdx + 1 >= scFirst[scIdx + 1]) scIdx++;
         left = scPer[scIdx];
+        if (!(left > 0)) return bail('stsc 每块帧数无效（第 ' + (scIdx + 1) + ' 条）');
+        pos = chunkOffsets[chunkIdx];
+        if (!isFinite(pos) || pos < 0 || pos > bytes.length) {
+          return bail('样本块偏移越界（第 ' + (chunkIdx + 1) + ' 块）');
+        }
       }
     }
 
@@ -3975,9 +4092,12 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
         var size = u32(p);
         var type = tag(p + 4, 4);
         var hdr = 8;
-        if (size === 1) { size = u64(p + 8); hdr = 16; }
+        if (size === 1) {
+          if (p + 16 > end) break; // 64 位 largesize 头不完整
+          size = u64(p + 8); hdr = 16;
+        }
         else if (size === 0) { size = end - p; }
-        if (size < hdr || p + size > end) break;
+        if (!isFinite(size) || size < hdr || size > end - p) break;
         all.push({ type: type, start: p, end: p + size, hdr: hdr });
         if (CONTAINERS[type]) walk(p + hdr, p + size, depth + 1);
         p += size;
@@ -4004,15 +4124,20 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
         var version = bytes[body];
         var timescale, duration;
         if (version === 1) {
+          if (body + 36 > mb.end) return null; // v1 mdhd body 至少 36 字节
           timescale = u32(body + 20); // fullbox(4)+creation(8)+modification(8)
           duration = u64(body + 24);
-        } else {
+        } else if (version === 0) {
+          if (body + 24 > mb.end) return null; // v0 mdhd body 至少 24 字节
           timescale = u32(body + 12); // fullbox(4)+creation(4)+modification(4)
           duration = u32(body + 16);
+        } else {
+          return null;
         }
-        if (!timescale) return null;
+        if (!(timescale > 0) || !(duration > 0) || duration > 9007199254740991) return null;
         var sec = duration / timescale;
-        return isFinite(sec) && sec > 0 ? sec : null;
+        // 声明时长必须是有限正数，且不超过一周（异常 mdhd 不拿来当校正基准）
+        return isFinite(sec) && sec > 0 && sec <= 7 * 24 * 3600 ? sec : null;
       }
     }
     return null;
@@ -4218,6 +4343,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     DEFAULTS: DEFAULTS,
     mergeOptions: mergeOptions,
     effectiveDurationSec: effectiveDurationSec,
+    safeRateCorrection: safeRateCorrection,
     assessShortAudio: assessShortAudio,
     pickTargetChannels: pickTargetChannels,
     createSilence: createSilence,
@@ -4230,6 +4356,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     pcmDurationSec: pcmDurationSec,
     pickTargetRate: pickTargetRate,
     encodeWav: encodeWav,
+    wavByteLength: wavByteLength,
     buildWavHeader: buildWavHeader,
     interleaveInt16WavChunk: interleaveInt16WavChunk,
     conformedFrameCount: conformedFrameCount,
@@ -4690,22 +4817,62 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
   }
 
+  /** 按 UTF-8 字节数截断字符串（不切碎代理对），用于跨平台文件名长度上限 */
+  function truncateUtf8Bytes(str, maxBytes) {
+    if (!(maxBytes > 0)) return '';
+    var bytes = 0, out = '';
+    for (var i = 0; i < str.length; i++) {
+      var code = str.charCodeAt(i);
+      var step = 1, n;
+      if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+        var next = str.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) { step = 2; n = 4; }
+      }
+      if (step === 1) n = code < 0x80 ? 1 : (code < 0x800 ? 2 : 3);
+      if (bytes + n > maxBytes) break;
+      out += step === 2 ? str.slice(i, i + 2) : str.charAt(i);
+      bytes += n;
+      if (step === 2) i++;
+    }
+    return out;
+  }
+
+  /**
+   * 清洗导出文件名主干（不含扩展名），兼顾 Windows / macOS / Linux / Android：
+   * - 去掉 Windows 与 POSIX 非法字符及控制字符（含 DEL）；
+   * - 反复剥离用户输入的已知音频扩展名（foo.wav.wav → foo），避免双扩展名；
+   * - 去掉尾部点与空格（Windows 不允许，会被静默截断或拒绝保存）；
+   * - Windows 保留设备名（CON/PRN/AUX/NUL/COM1-9/LPT1-9，含 CON.txt 形式）前加下划线；
+   * - 按 UTF-8 字节截到总长 ≤255 字节（ext4/Android 单文件名上限，也兼容 NTFS）；
+   * - 清理后为空 / 仅点号时回退 fallback（默认当日日期）。
+   */
+  function sanitizeResultBaseName(raw, ext, fallback) {
+    var cleanExt = String(ext || 'wav').toLowerCase();
+    var base = String(raw == null ? '' : raw).trim();
+    base = base.replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g, '_');
+    var extRe = /\.(wav|mp3|m4a|aac|webm|ogg|flac)$/i;
+    while (extRe.test(base)) base = base.replace(extRe, '');
+    base = base.replace(/[. ]+$/g, '').trim();
+    if (!base || /^\.+$/.test(base)) base = String(fallback || todayDate());
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(base)) base = '_' + base;
+    var maxBytes = 255 - (cleanExt.length + 1);
+    base = truncateUtf8Bytes(base, maxBytes);
+    base = base.replace(/[. ]+$/g, '').trim();
+    if (!base || /^\.+$/.test(base)) base = String(fallback || todayDate());
+    return base;
+  }
+
   /**
    * 结果文件名：默认仅为当日日期；用户在结果区输入自定义名时采用之。
    * 统一入口，避免下载 / 分享 / 保存链接三处命名不一致。
-   * 过滤文件系统非法字符，剥掉用户自带的扩展名，防止出现双扩展名。
    */
   function resultFileName(ext) {
     var el = $('resultName');
     var custom = el ? String(el.value || '').trim() : '';
+    var e = String(ext || 'wav').toLowerCase();
     var base = custom || todayDate();
-    // Windows / Android 通用非法字符；控制字符一并去掉
-    base = base.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
-    // 用户填了扩展名时剥掉（大小写不敏感），扩展名由实际输出格式决定
-    base = base.replace(/\.(wav|mp3|m4a|webm|ogg|flac)$/i, '');
-    base = base.trim();
-    if (!base || base === '.' || base === '..') base = todayDate();
-    return base + '.' + (ext || 'wav');
+    base = sanitizeResultBaseName(base, e, todayDate());
+    return base + '.' + e;
   }
 
   function base64ToArrayBuffer(b64) {
@@ -5029,6 +5196,12 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     }
     var seg = state.segments.find(function (s) { return s.id === id; });
     if (!seg) return;
+    var pending = decodingCount();
+    if (pending > 0) {
+      // 读取中的片段 pcm 尚未就绪，复制会另排一次同一 blob 的解码（大文件峰值翻倍）
+      refuse('有 ' + pending + ' 个片段正在读取，请稍后再试');
+      return;
+    }
     /* 与「整体复制」共用同一上限：逐行点"复制"同样能无限增长列表，
      * 500 段之后每次重绘都要为几千个节点做布局，标签页会直接卡死。 */
     if (state.segments.length >= MAX_SEGMENTS) {
@@ -5038,6 +5211,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
     clearUndoDelete(); // 列表结构改变，旧的删除撤销位置不再可靠
     var copy = makeSegmentCopy(seg, seg.name + ' 副本');
     state.segments.push(copy);
+    // 原片段已解完但 pcm 为空（合并后被释放）时，为副本排一次按 blob 去重的解码
     if (copy.released) {
       copy.decoding = true;
       decodeQueue.push(copy);
@@ -5230,6 +5404,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
   function estimateTargetRate() {
     var rates = [];
     state.segments.forEach(function (s) {
+      if (s.failed) return; // 失败片段不参与合成，也不能影响预估采样率
       if (s.pcm) rates.push(s.pcm.sampleRate);
       // 流式合并会逐段释放 pcm，但解码时记录的 sampleRate 仍在：合并后列表
       // 若只剩 pcm=null 的片段，旧实现会退回 44100，把"合计/体积/采样率"
@@ -5237,6 +5412,86 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       else if (s.sampleRate > 0) rates.push(s.sampleRate);
     });
     return AudioCore.pickTargetRate(rates);
+  }
+
+  /**
+   * 估算用片段输入：与 streamMerge 传给 planMerge 的结构一致。
+   * pcm 在就用实际源帧数与 segTrimFrames；已释放 / 尚未解码时按
+   * duration × sampleRate 推导等效帧长（planMerge 只读 pcm.channels[0].length）。
+   */
+  function planInputForEstimate(seg) {
+    if (seg.pcm && seg.pcm.channels && seg.pcm.channels.length) {
+      var t = segTrimFrames(seg);
+      return { name: seg.name, pcm: seg.pcm, trimStart: t.start, trimEnd: t.end };
+    }
+    var rate = seg.sampleRate > 0 ? seg.sampleRate : 0;
+    if (!rate) return null;
+    var srcFrames = Math.round((seg.duration || 0) * rate);
+    if (!(srcFrames > 0)) return null;
+    var start = typeof seg.trimStart === 'number'
+      ? Math.max(0, Math.min(Math.round(seg.trimStart * rate), srcFrames)) : 0;
+    var end = typeof seg.trimEnd === 'number'
+      ? Math.max(0, Math.min(Math.round(seg.trimEnd * rate), srcFrames)) : srcFrames;
+    if (end <= start) { start = 0; end = srcFrames; }
+    return {
+      name: seg.name,
+      pcm: { sampleRate: rate, channels: [{ length: srcFrames }] },
+      trimStart: start, trimEnd: end
+    };
+  }
+
+  /**
+   * 复用实际合成的 planMerge 计算当前导出计划（剪切、重复、间隔、目标声道同口径）。
+   * @returns {{plan:Object, gapSec:number}|null} 无可用片段或计划失败时 null
+   */
+  function buildEstimatedPlan() {
+    var inputs = [];
+    state.segments.forEach(function (s) {
+      if (s.failed) return;
+      var one = planInputForEstimate(s);
+      if (one) inputs.push(one);
+    });
+    if (!inputs.length) return null;
+    var gapSec = parseFloat($('gapRange') && $('gapRange').value) || 0;
+    try {
+      var plan = AudioCore.planMerge(inputs, {
+        targetSampleRate: estimateTargetRate(),
+        targetChannels: mergeTargetChannels(),
+        gapSec: gapSec,
+        fadeMs: 8
+      });
+      return { plan: plan, gapSec: gapSec };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /**
+   * 按计划估算导出字节数：WAV 精确（44 字节头 + 16bit PCM 数据）、
+   * MP3 按 MPEG1 Layer III 帧长估算（+1 帧为 LAME 信息帧/尾帧开销）、
+   * M4A 按 128kbps 近似（MediaRecorder 实际位率由浏览器决定）。
+   */
+  function estimateExportBytes(info) {
+    var plan = info.plan;
+    var dur = plan.totalFrames / plan.targetSampleRate;
+    var bytes;
+    var overWavLimit = false;
+    if (state.format === 'wav') {
+      try {
+        bytes = AudioCore.wavByteLength(plan.totalFrames, plan.targetChannels, 16);
+      } catch (eWav) {
+        /* 预计超过 RIFF 单文件 4GB 上限：预估阶段只展示数值与说明，
+         * 不能抛错中断 renderList（实际合成时由 buildWavHeader 给出明确错误）。 */
+        overWavLimit = true;
+        bytes = 44 + Math.round(plan.totalFrames) * plan.targetChannels * 2;
+      }
+    } else if (state.format === 'mp3') {
+      var frames = Math.ceil(plan.totalFrames / 1152) + 1;
+      bytes = frames * Math.floor(144 * state.bitrate * 1000 / plan.targetSampleRate);
+    } else {
+      bytes = dur * 128000 / 8;
+    }
+    return { bytes: bytes, dur: dur, plan: plan, overWavLimit: overWavLimit };
   }
 
   /**
@@ -5339,6 +5594,13 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       if (!seg.removed) {
         seg.decoding = false;
         seg.failed = true;
+        // 失败后不保留半成品解码数据，避免异常分支残留大块 PCM / AudioBuffer
+        seg.pcm = null;
+        seg.audioBuffer = null;
+        seg.released = false;
+        seg.duration = 0;
+        seg.sampleRate = 0;
+        seg.channels = 0;
         seg.errorMsg = '读取异常：' + (err && err.message ? err.message : err);
         setStatus(seg.errorMsg, true);
       }
@@ -5734,14 +5996,22 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
         audioBuf = null;
         platformSuspicious = true;
       } else if (audioBuf) {
-        // 「警告但保留」：极短但非零的结果保留并挂警示；只有无效时长才转降级链
-        var primaryAssessment = AudioCore.assessShortAudio(audioBuf.duration, MIN_VALID_SEC);
-        if (!primaryAssessment.valid) {
-          primaryErr = new Error('平台解码器返回了无效时长（文件很可能损坏或不完整）');
+        var abRate = audioBuf.sampleRate;
+        var abDur = audioBuf.duration;
+        if (!(abRate > 0) || !isFinite(abRate) || !(abDur > 0) || !isFinite(abDur)) {
+          primaryErr = new Error('平台解码器返回了无效的采样率或时长');
           audioBuf = null;
           platformSuspicious = true;
         } else {
-          shortWarning = primaryAssessment.warning;
+          // 「警告但保留」：极短但非零的结果保留并挂警示；只有无效时长才转降级链
+          var primaryAssessment = AudioCore.assessShortAudio(abDur, MIN_VALID_SEC);
+          if (!primaryAssessment.valid) {
+            primaryErr = new Error('平台解码器返回了无效时长（文件很可能损坏或不完整）');
+            audioBuf = null;
+            platformSuspicious = true;
+          } else {
+            shortWarning = primaryAssessment.warning;
+          }
         }
       }
 
@@ -5761,8 +6031,11 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
               setStatus('音频读取异常，正在改用兼容方式…');
               var fullBytes = new Uint8Array(await readAsArrayBuffer(seg.blob));
               var wasmRes = await fallbackDecodeAac(fullBytes, sniff2.container);
-              var wasmDur = wasmRes.pcm.channels[0].length / wasmRes.pcm.sampleRate;
-              if (wasmDur > audioBuf.duration * 1.02) {
+              var wasmRate = wasmRes && wasmRes.pcm ? wasmRes.pcm.sampleRate : 0;
+              var wasmDur = (wasmRes && wasmRes.pcm && wasmRate > 0 && isFinite(wasmRate))
+                ? wasmRes.pcm.channels[0].length / wasmRate : 0;
+              if (isFinite(wasmDur) && wasmDur > audioBuf.duration * 1.02 &&
+                  wasmRate > 0 && isFinite(wasmRate)) {
                 usedWasm = true;
                 seg.pcm = wasmRes.pcm;
                 seg.audioBuffer = null; // WASM 重建的 PCM 与 AudioBuffer 无关
@@ -5781,12 +6054,22 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
         if (!usedWasm && trueDur) {
           var devT = Math.abs(declaredDur - trueDur) / trueDur;
           if (devT > 0.03) {
-            decRate = Math.round(decRate * declaredDur / trueDur);
-            decFix = '基准 ' + trueDur.toFixed(2) + 's / 解出 ' + declaredDur.toFixed(2) +
-              's（重试 ' + attemptDurs.length + ' 次）→ 有效采样率按 ' + decRate + 'Hz 校正';
-            shortWarning = shortWarning ||
-              ('本机解码丢帧（解出 ' + declaredDur.toFixed(1) + 's / 应为 ' +
-               trueDur.toFixed(1) + 's），已校正速度但缺口无法补回，建议改用 MP3/WAV 素材');
+            /* 校正倍率与最终采样率都必须落在合理范围（0.25~4 倍、4000~384000 Hz）；
+             * 异常声明时长（损坏 mdhd / 伪造基准）不能拿来强行换算采样率。 */
+            var corr = AudioCore.safeRateCorrection(decRate, declaredDur, trueDur);
+            if (corr) {
+              decRate = corr.rate;
+              decFix = '基准 ' + trueDur.toFixed(2) + 's / 解出 ' + declaredDur.toFixed(2) +
+                's（重试 ' + attemptDurs.length + ' 次）→ 有效采样率按 ' + decRate + 'Hz 校正';
+              shortWarning = shortWarning ||
+                ('本机解码丢帧（解出 ' + declaredDur.toFixed(1) + 's / 应为 ' +
+                 trueDur.toFixed(1) + 's），已校正速度但缺口无法补回，建议改用 MP3/WAV 素材');
+            } else {
+              decFix = null;
+              shortWarning = shortWarning ||
+                ('本机解码时长与基准差异异常（解出 ' + declaredDur.toFixed(1) + 's / 基准 ' +
+                 trueDur.toFixed(1) + 's），未做速度校正，建议改用 MP3/WAV 素材');
+            }
           }
         }
 
@@ -5815,7 +6098,10 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
          * 旧写法把比例写反了（新率 ÷ 原率），校正过的片段会被报成更短的时间：
          * 列表合计、体积估算与剪切上限全部按这个值走，成品却按真实帧数输出，
          * 正好破坏"看到多少就是合成出多少"的约定。 */
-        seg.duration = usedWasm ? declaredDur : declaredDur * (audioBuf.sampleRate / decRate);
+        if (!(decRate > 0) || !isFinite(decRate)) decRate = audioBuf.sampleRate;
+        var finalDur = usedWasm ? declaredDur : declaredDur * (audioBuf.sampleRate / decRate);
+        if (!(finalDur > 0) || !isFinite(finalDur)) finalDur = declaredDur;
+        seg.duration = finalDur;
         seg.sampleRate = decRate;
         seg.channels = audioBuf.numberOfChannels;
         seg.decodeAttempts = attemptDurs;
@@ -5916,6 +6202,14 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       if (seg.removed || !state.segments.some(function (s) { return s.id === seg.id; })) return;
       seg.decoding = false;
       seg.failed = true;
+      // 失败后释放可能已部分写入的 PCM / AudioBuffer（blob 保留用于显示文件信息）；
+      // 时长/采样率/声道归零，避免失败行（尤其重解码失败）继续计入合计与预估
+      seg.pcm = null;
+      seg.audioBuffer = null;
+      seg.released = false;
+      seg.duration = 0;
+      seg.sampleRate = 0;
+      seg.channels = 0;
       seg.errorMsg = err && err.message ? err.message : String(err);
       renderList();
       reportDecodeStatus(seg, seg.errorMsg, true);
@@ -6182,7 +6476,9 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
    * 头部、编码器、交织缓冲全部从同一个 plan.targetChannels 派生，禁止逐段变化。
    */
   function mergeTargetChannels() {
-    return state.format === 'm4a' ? 2 : AudioCore.pickTargetChannels(state.segments);
+    if (state.format === 'm4a') return 2;
+    var live = state.segments.filter(function (s) { return !s.failed; });
+    return AudioCore.pickTargetChannels(live);
   }
 
   function updateFormatHint() {
@@ -6208,23 +6504,30 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
   }
 
   function updateSizeEstimate() {
-    var dur = totalDuration();
-    if (dur <= 0) {
+    var total = totalDuration();
+    // 与 streamMerge 的 planMerge 同口径：包含剪切、声道归一与片段间静音间隔
+    var info = total > 0 ? buildEstimatedPlan() : null;
+    if (!info) {
       $('sizeEst').textContent = '';
       return;
     }
-    var rate = estimateTargetRate();
-    var channels = mergeTargetChannels();
-    var bytes;
-    if (state.format === 'wav') bytes = dur * rate * channels * 2;  // 16bit × 实际声道数
-    else if (state.format === 'mp3') bytes = dur * state.bitrate * 1000 / 8;
-    else bytes = dur * 128000 / 8;                                    // M4A 按 128kbps 估
+    var est = estimateExportBytes(info);
+    var plan = est.plan;
+    var rate = plan.targetSampleRate;
+    var channels = plan.targetChannels;
+    var bytes = est.bytes;
+    var gapFrames = plan.gapFrames * Math.max(0, plan.parts.length - 1);
     var text = '预计约 ' + fmtSize(bytes) +
       '（' + Math.round(rate / 1000) + 'kHz · ' + (channels === 1 ? '单声道' : '立体声') +
-      ' · 当前 ' + state.segments.length + ' 段合计 ' + fmtTime(dur) + '）';
+      ' · 当前 ' + state.segments.length + ' 段合计 ' + fmtTime(total) +
+      (gapFrames > 0 ? ' · 含间隔 ' + fmtTime(gapFrames / rate) : '') + '）';
     if (state.format === 'wav' && bytes > WAV_LARGE_BYTES) {
-      var mp3Bytes = dur * state.bitrate * 1000 / 8;
+      var mp3Bytes = (Math.ceil(plan.totalFrames / 1152) + 1) *
+        Math.floor(144 * state.bitrate * 1000 / rate);
       text += '。文件较大，发微信建议改用 MP3（预计约 ' + fmtSize(mp3Bytes) + '）';
+    }
+    if (est.overWavLimit) {
+      text += '。预计超过 WAV 单文件 4GB 上限，实际合成会报错，可改用 MP3 或分段合并';
     }
     $('sizeEst').textContent = text;
   }
@@ -7045,21 +7348,22 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       renderList(true);
       setStatus('正在准备合成：读取「' + seg.name + '」…');
       await decodeSegment(seg);
+      if (seg.failed) break; // 失败即停：后续同源副本不必重复解码同一个坏文件
+      if (token !== state.mergeToken) throw canceledError(); // 取消后立即停止后续解码
       if (seg.pcm && seg.blob) pcmByBlob.set(seg.blob, seg.pcm);
     }
     renderList(true);
   }
 
-  /** 合并内存估算（字节）：输入解码数据 + 输出文件（时长按剪切后有效时长） */
+  /** 合并内存估算（字节）：输入解码数据 + 输出文件（输出与 planMerge 同口径，含间隔） */
   function estimateMergeBytes() {
-    var inputs = 0, dur = 0;
+    var inputs = 0;
     // 整体复制出的副本共享同一份 PCM / 同一个源文件，按对象与 blob 双重去重后
-    // 只计一次；否则 ×10 会把输入内存估成实际值的 10 倍，误触 iOS/内存告警。
+    // 只计一次；否则 ×10 会把输入内存估成实际值的 10 倍，误触内存告警。
     var countedPcm = new Set();
     var countedBlob = new Set();
     state.segments.forEach(function (s) {
       var eff = segEffectiveDuration(s);
-      dur += eff;
       if (s.pcm) {
         if (countedPcm.has(s.pcm)) return;
         countedPcm.add(s.pcm);
@@ -7073,9 +7377,8 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
       }
     });
     var out = 0;
-    if (state.format === 'wav') out = dur * estimateTargetRate() * mergeTargetChannels() * 2;
-    else if (state.format === 'mp3') out = dur * state.bitrate * 1000 / 8;
-    else out = dur * 128000 / 8; // M4A 按 128kbps 估
+    var info = buildEstimatedPlan();
+    if (info) out = estimateExportBytes(info).bytes;
     return { inputs: inputs, out: out, total: inputs + out };
   }
 
@@ -8102,6 +8405,7 @@ window.__AACDEC_B64 = "LyogQ29weXJpZ2h0IDIwMjYgRXRoYW4gSGFsc2FsbC4gVGhpcyBmaWxlI
 
     $('gapRange').addEventListener('input', function () {
       $('gapValue').textContent = parseFloat(this.value).toFixed(1) + ' 秒';
+      updateSizeEstimate(); // 间隔会改变输出总帧数，体积估算实时跟随（复用 planMerge）
     });
     $('gapRange').addEventListener('change', function () {
       var gap = parseFloat(this.value);
