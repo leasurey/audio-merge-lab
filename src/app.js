@@ -39,9 +39,6 @@
     serverReady: false    // 是否检测到局域网下载服务（tools/serve.js）
   };
 
-  /* 目标时长提示：仅做文案提醒，不拦截合成（应用也用于非 40 分钟场景）。 */
-  var GOAL_MINUTES = 40;
-  var GOAL_SECONDS = GOAL_MINUTES * 60;
   var WAV_LARGE_BYTES = 100 * 1024 * 1024; // 超过 100 MB 时在体积估算处建议改用 MP3
   var BITRATES = [96, 128, 192, 256, 320];
   var PREF_KEYS = {
@@ -202,14 +199,6 @@
     var m = Math.floor(sec / 60);
     var s = sec % 60;
     return m + ':' + (s < 10 ? '0' : '') + s;
-  }
-
-  /** 与「合计」使用同一套四舍五入后的整秒，避免出现「合计 40:00 · 还差 0:01」的矛盾文案 */
-  function goalProgressText(totalSec) {
-    var whole = Math.round(totalSec || 0);
-    if (whole <= 0) return '';
-    if (whole >= GOAL_SECONDS) return '已满足 ' + GOAL_MINUTES + ' 分钟';
-    return '还差 ' + fmtTime(GOAL_SECONDS - whole) + ' 到 ' + GOAL_MINUTES + ' 分钟';
   }
 
   function fmtSize(bytes) {
@@ -1950,9 +1939,6 @@
       // 与 updateSizeEstimate 一致：按实际目标声道数计算每秒字节，不能写死立体声
       hint = 'WAV 无损：约 ' + fmtSize(estimateTargetRate() * mergeTargetChannels() * 2) +
         '/秒（' + (mergeTargetChannels() === 1 ? '单声道' : '立体声') + '），兼容性最好，适合存档。';
-      if (isIOSDevice()) {
-        hint += 'iOS 上超大 WAV 可能因内存限制被浏览器重载，长音频建议选 MP3 或分段合成。';
-      }
     } else if (state.format === 'mp3') {
       hint = 'MP3 有损压缩：体积约为 WAV 的 1/10，编码在本地完成，长文件需要几十秒。';
       /* 实测：本项目的 lamejs 在 64/96 kbps 反而比 128 kbps 慢约 2.9 倍，
@@ -2049,8 +2035,6 @@
     var decoding = decodingCount();
     var total = totalDuration();
     var text = state.segments.length + ' 段 · 合计 ' + fmtTime(total);
-    var goal = goalProgressText(total); // 仅提示是否达到 40 分钟，不阻止合成
-    if (goal) text += ' · ' + goal;
     if (decoding > 0) text = '正在读取 ' + decoding + ' 个…（' + text + '）';
     $('actionSummary').textContent = text;
     updateCoach();
@@ -3242,21 +3226,6 @@
       var sink = await openMergeSink(state.format);
       if (sink) await cleanOldOpfsFiles(sink.name);
       var est = estimateMergeBytes();
-      // iOS 专项保护：输出文件过大时提前劝阻（重载发生在合并成功瞬间，事后无法挽回）
-      if (isIOSDevice() && est.out > 200 * 1024 * 1024) {
-        var iosOk = window.confirm(
-          'iOS 浏览器内存有限：本次将生成约 ' + fmtSize(est.out) + ' 的 ' +
-          state.format.toUpperCase() + ' 文件，\n继续可能触发页面重载（表现为"自动刷新"、结果丢失）。\n\n' +
-          '建议改用 MP3（体积约为 1/10），或分段合成。\n\n仍要继续吗？'
-        );
-        if (!iosOk) {
-          // 弹窗被拒：必须关闭已打开的 OPFS 写句柄，否则留下未关闭的 writable
-          // 和孤儿文件（同名文件下次可能因句柄未释放而打不开，被迫退回内存模式）
-          if (sink) await sink.abort();
-          setStatus('已取消合成（iOS 内存保护）');
-          return;
-        }
-      }
       if (!sink && est.total > 1200 * 1024 * 1024) {
         // 无流式落盘且估算内存危险：明确警告，让用户选择，而不是 silent crash
         var proceed = window.confirm(

@@ -877,14 +877,18 @@ test('回到顶部：距页首 24px 内隐藏、滚动即时更新并复用单�
 });
 
 /* ---------- 18. 功能审查日志修复（P0/P1/P2 体验与稳健性） ---------- */
-test('40 分钟目标提示：仅文案提醒、不拦截合成；大体积 WAV 动态建议 MP3', () => {
-  assert.ok(app.includes('var GOAL_MINUTES = 40;') && app.includes('function goalProgressText('));
-  assert.ok(app.includes("return '已满足 ' + GOAL_MINUTES + ' 分钟';"));
-  assert.ok(app.includes("return '还差 ' + fmtTime(GOAL_SECONDS - whole) + ' 到 ' + GOAL_MINUTES + ' 分钟';"));
+test('已移除 40 分钟目标提示与 iOS 内存保护；大体积 WAV 仍建议 MP3', () => {
+  assert.ok(!app.includes('GOAL_MINUTES') && !app.includes('goalProgressText'), '不应残留 40 分钟目标提示逻辑');
   const bar = app.slice(app.indexOf('function updateActionBar()'), app.indexOf('function updateStepStates()'));
-  assert.ok(bar.includes('var goal = goalProgressText(total)') && bar.includes("if (goal) text += ' · ' + goal;"));
-  const merge = app.slice(app.indexOf('async function doMerge()'), app.indexOf('function encodeM4AScheduled('));
-  assert.ok(!/GOAL_SECONDS|goalProgressText/.test(merge), '40 分钟提示不得硬拦截合成');
+  assert.ok(!bar.includes('还差') && !bar.includes('已满足'), '底栏摘要只保留段数与合计');
+  assert.ok(!app.includes('iOS 上超大 WAV 可能因内存限制被浏览器重载'), 'WAV 格式提示不再追加 iOS 风险说明');
+  assert.ok(!app.includes('已取消合成（iOS 内存保护）') && !app.includes('est.out > 200 * 1024 * 1024'),
+    '不得保留 iOS 内存保护的合并前劝阻');
+  const hint = app.slice(app.indexOf('function updateFormatHint()'), app.indexOf('function updateSizeEstimate()'));
+  assert.ok(!/isIOSDevice\(\)/.test(hint), 'WAV 格式提示不再区分 iOS');
+  const merge = app.slice(app.indexOf('async function doMerge()'), app.indexOf('function isIOSDevice()'));
+  assert.ok(!/isIOSDevice\(\)/.test(merge), '合并前不再按 iOS 平台弹窗劝阻');
+  assert.ok(merge.includes('if (!sink && est.total > 1200 * 1024 * 1024)'), '非 OPFS 的通用内存告警应保留');
   const est = app.slice(app.indexOf('function updateSizeEstimate()'), app.indexOf('/* ---------------- 列表渲染'));
   assert.ok(est.includes('bytes > WAV_LARGE_BYTES') && est.includes("'。文件较大，发微信建议改用 MP3（预计约 '"), 'WAV 超 100MB 需给出 MP3 体积建议');
   assert.ok(app.includes("' · 文件较大，发微信建议改用 MP3'"), '结果元信息同样提示大体积 WAV');

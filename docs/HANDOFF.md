@@ -14,11 +14,11 @@
 | 线上 Pages | `e9e4e15`（gh-pages 分支），V1.1.0（raw gh-pages 与 Pages 线上均已核验 `APP_VERSION=1.1.0`、`CACHE=audio-merge-lab-v1.1.0`） |
 | 线上 WorkBuddy | https://audio-merge-lab.app.workbuddy.host/?sharecode=D4YMBOSNDJ ，V1.1.0，首页与 `sw.js` 已核验 |
 | GitHub Pages | https://leasurey.github.io/audio-merge-lab/ ，V1.1.0（Pages 构建 `built`，commit `e9e4e15`） |
-| **工作区改动** | 无（`*.miora` 工具产物已加入 `.gitignore`） |
+| **工作区改动** | `src/app.js`、`test/ui.test.js`、`README.md`、`CHANGELOG.md`、`docs/HANDOFF.md`：按要求移除「40 分钟目标提示」与「iOS 内存保护」，本地已测试、未提交未部署 |
 | 本地版本 | `APP_VERSION = 1.1.0`、`package.json version = 1.1.0` |
 | 测试基线 | `npm run verify` 全过：核心 87 / MP3 12 / 服务回归 / UI 78 / Python WAV 校验 |
 
-**一句话结论**：V1.0.0 之后完成 V1.1.0 正式版（UI 全面优化 + 跳至底部/回到顶部 + 审查日志修复）；main `e879838`、gh-pages `e9e4e15`、WorkBuddy 与 GitHub Pages 均已上线并核验为 v1.1.0。
+**一句话结论**：V1.0.0 之后完成 V1.1.0 正式版（UI 全面优化 + 跳至底部/回到顶部 + 审查日志修复）；main `e879838`、gh-pages `e9e4e15`、WorkBuddy 与 GitHub Pages 均已上线并核验为 v1.1.0。本地另有未发布的后续调整：移除 40 分钟目标提示与 iOS 内存保护（同一 build 内已测试，上线需用户明确指令）。
 
 **线上版本核验方法**：网页抓取/`fetch` 请求 `sw.js` 可能命中缓存；追加随机参数（如 `?v=20261219b`）绕过缓存；WorkBuddy 的 `sw.js` 需带 `sharecode=D4YMBOSNDJ` 才返回 200（否则可能 403）。Pages 推送后以 raw 分支内容 + 构建状态 + 带参线上抓取做三重确认。
 
@@ -29,6 +29,13 @@
 - 提交：main `e879838`（36 文件 +1885/−421）、gh-pages `e9e4e15`；WorkBuddy 重新部署，sharecode 不变。
 - 验证：`npm run verify` 全过（87/12/服务/78/WAV）；Edge headless 审计：既有 UI 回归 231/231、跳至底部 63/63、回到顶部 41/41、审查修复 46/46；对比度明暗各 45 组全部达标；线上 WorkBuddy 与 GitHub Pages 首页、`sw.js` 均为 V1.1.0。
 - 明细见 `CHANGELOG.md` 的 V1.1.0 条目。
+
+### V1.1.0 本地后续调整（2026-12-19，未提交/未部署）
+
+- 按要求移除「40 分钟目标提示」（`GOAL_MINUTES` / `goalProgressText`，底栏摘要恢复为「N 段 · 合计 m:ss」）与「iOS 内存保护」（iOS 上 WAV 格式提示的风险说明、合并前 >200 MB 的 `confirm` 劝阻）。
+- 保留：「补够 40/60 分钟」、WAV 超 100 MB 建议 MP3、非 OPFS 且估算 >1.2 GB 的通用内存告警、OPFS 流式落盘、结果延迟 object URL 等。
+- 测试：`npm run verify` 全过（核心 87 / MP3 12 / 服务回归 / UI 78 / WAV 校验）；Edge 审计脚本已同步调整。
+- 状态：本地工作区改动，未 commit/push/部署；线上 WorkBuddy 与 GitHub Pages 仍为移除前的 V1.1.0。
 
 ### V1.0.0 发布记录（2026-12-19）
 
@@ -115,7 +122,7 @@
 | V0.8.2 | Android 微信/QQ 内置浏览器遮罩式强提示，删除旧横幅弱提示；发布上 GitHub + WorkBuddy |
 | V0.8.3 | 导入提速：WAV 头时长、两路并发解码、渲染合并、WASM 锁、fMP4 时长下限保护；复审修补 5 处（结果丢失、AAC 按 ASC 分键、校正时长公式、WAV 头自洽、释放后采样率） |
 | V1.0.0 | 补够 40 / 60 分钟（最后追加副本使用完整原文件收尾）、「统一各片段音量」默认开启、默认格式 WAV；WorkBuddy 重新部署 |
-| V1.1.0 | UI/UX 全面优化（iOS 分组层级、列表成为视觉中心）；「↓ 跳至底部」「↑ 回到顶部」；审查修复 7 项 + UI 审计修复 4 项；两份审查日志与 v110 截图入库 |
+| V1.1.0 | UI/UX 全面优化（iOS 分组层级、列表成为视觉中心）；「↓ 跳至底部」「↑ 回到顶部」；审查修复 + UI 审计修复 4 项；两份审查日志与 v110 截图入库；本地后续移除 40 分钟目标提示与 iOS 内存保护（待发布） |
 
 ---
 
@@ -151,7 +158,7 @@ tools/github-push.js     API 推送白名单（含 docs/palette 截图清单）
 5. **音量归一化**：`peakNormalize` 是全局增益（只防削波），"统一各片段音量"必须用逐段 `segmentGain`；上限 8 倍防底噪放大。
 6. **换行符**：源文件多为 CRLF；用 Python 修改时先读原样、按 `\n` 处理再写回，避免整库 diff。远端 main 是 CRLF。
 7. **步骤状态**：`updateActionBar()` 必须在空列表提前 return **之前**调用 `updateStepStates()`，否则首屏第 1 步不高亮。
-8. **截图目录**：`docs/palette/v080`（双主题七类页面）、`docs/palette/v082`（强提示明暗+360）、`docs/palette/v100`（补够 40 分钟与默认归一化）、`docs/palette/v110`（UI 优化、辅助导航、目标提示/撤销/失败清理）；旧 `docs/palette/ios` 已改名，避免 gitignore 误伤。`*.miora` 工具产物已加入 `.gitignore`，不入库。
+8. **截图目录**：`docs/palette/v080`（双主题七类页面）、`docs/palette/v082`（强提示明暗+360）、`docs/palette/v100`（补够 40 分钟与默认归一化）、`docs/palette/v110`（UI 优化、辅助导航、撤销/失败清理）；旧 `docs/palette/ios` 已改名，避免 gitignore 误伤。`*.miora` 工具产物已加入 `.gitignore`，不入库。
 9. **根目录临时截图** `screenshot-*.png` 已加入 `.gitignore`，不要入库。
 
 ---
