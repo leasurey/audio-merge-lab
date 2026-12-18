@@ -9,18 +9,26 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| 工作区/分支 | `D://workbuddyhuacunwenjianjjia//音频合成（新）`，分支 `main`（工作区干净） |
+| 工作区/分支 | `D://workbuddyhuacunwenjianjjia//音频合成（新）`，分支 `main`（V1.2.0 改动在本地工作区，未提交） |
 | 已提交 HEAD | `8cba23f` = V1.1.0 调整（移除 40 分钟目标提示与 iOS 内存保护），已推送 `origin/main`（前序：`e879838` V1.1.0 主发布、`8fc6c19` 文档） |
 | 线上 Pages | `d0d91ff`（gh-pages 分支），V1.1.0 调整（raw gh-pages 与 Pages 线上均已核验：移除项 0 处、保留控件齐全、`CACHE=audio-merge-lab-v1.1.0`） |
 | 线上 WorkBuddy | https://audio-merge-lab.app.workbuddy.host/?sharecode=D4YMBOSNDJ ，V1.1.0 调整，首页已核验移除项 0 处且保留按钮齐全，`sw.js` 缓存名已核验 |
 | GitHub Pages | https://leasurey.github.io/audio-merge-lab/ ，V1.1.0 调整（Pages 构建 `built`，commit `d0d91ff`，线上已核验） |
-| **工作区改动** | 无（提交后干净；`*.miora` 工具产物已加入 `.gitignore`） |
-| 本地版本 | `APP_VERSION = 1.1.0`、`package.json version = 1.1.0` |
-| 测试基线 | `npm run verify` 全过：核心 87 / MP3 12 / 服务回归 / UI 78 / Python WAV 校验 |
+| **工作区改动** | V1.2.0 本地专项修改（未提交/未部署）：`src/app.js`、`src/audio-core.js`、`test/core.test.js`、`test/mp3.test.js`、`test/ui.test.js`、`package.json`、`README.md`、`CHANGELOG.md`、`guide.html`、`使用说明.md`、`docs/HANDOFF.md` |
+| 本地版本 | `APP_VERSION = 1.2.0`、`package.json version = 1.2.0`（线上仍为 V1.1.0 调整版，待用户指令发布） |
+| 测试基线 | 当前本地：`npm run verify` 核心 99 / MP3 13 / 服务回归 / UI 82 / Python WAV 校验（V1.1.0 线上基线为 87/12/服务/78） |
 
 **一句话结论**：V1.1.0 正式版（UI 全面优化 + 跳至底部/回到顶部 + 审查修复）之上，已按用户要求移除 40 分钟目标提示与 iOS 内存保护；main `8cba23f`、gh-pages `d0d91ff`，WorkBuddy 已部署并核验，GitHub Pages 已推送、构建后复核。
 
 **线上版本核验方法**：网页抓取/`fetch` 请求 `sw.js` 可能命中缓存；追加随机参数（如 `?v=20261219b`）绕过缓存；WorkBuddy 的 `sw.js` 需带 `sharecode=D4YMBOSNDJ` 才返回 200（否则可能 403）。Pages 推送后以 raw 分支内容 + 构建状态 + 带参线上抓取做三重确认。
+
+### V1.2.0 本地专项修改（2026-12-19，未提交/未部署）
+
+- 范围：① MP4/AAC 解析异常保护（零长度样本、帧数上限、stsz/stsc/stco/co64 越界、mp4a 声道/采样率、mdhd 校验，失败不返回半截帧表）；② 解码时长校正改走 `AudioCore.safeRateCorrection`（偏差 >3%、倍率 0.25–4、采样率 4000–384000 Hz，否则放弃校正并警示）；③ 导出体积预估复用 `planMerge`（含剪切/重复/声道/间隔），WAV 用 `wavByteLength` 精确、MP3 按帧估算、M4A 近似，间隔滑杆实时刷新；④ 解码生命周期：读取中禁止复制、失败清空 pcm/audioBuffer 并归零 duration/sampleRate/channels、取消/失败立即停止后续解码；⑤ 文件名跨平台清洗（非法字符/尾点空格/Windows 保留名/重复扩展名/UTF-8 255 字节）与 OPFS 隐私文案更正；⑥ 重采样评估：保留线性插值，未更换算法（FIR 原型 25–94× 耗时）；⑦ 最终排查：超 4GB 预估改为展示说明+RIFF 上限提示（不再抛错中断 renderList），失败片段不参与目标声道/采样率预估。
+- 备份/回滚：`D://workbuddyhuacunwenjianjjia//_backup_aml_v111_pre_v120_20261219`（34 文件 + `SHA256SUMS.txt`，修改前 V1.1.0 源码与文档）。回滚：按清单复制回原路径并校验 `SHA256SUMS.txt`，或 `git checkout -- <文件>`（当前未提交）。
+- 测试：`npm run verify` 全过（99/13/服务/82/WAV）；V1.2.0 Edge 专项 19/19（含超 4GB 渲染/报错与失败片段预估）；既有回归 UI 231/231、跳至底部 63/63、回到顶部 41/41、审查修复 46/46；600MB+ 实际完整合成完成（450 段 / 60:00 / 659.18 MB / 40.6s，与预估一致，无弹窗错误）。
+- 未验证：真机 iOS/Android 与真机 600MB+ 合成；96k/m4a 重度混导端到端。
+- 状态：本地工作区改动；未 commit/push/部署，线上 WorkBuddy 与 GitHub Pages 仍为 V1.1.0 调整版。
 
 ### V1.1.0 发布记录（2026-12-19）
 
@@ -124,6 +132,7 @@
 | V0.8.3 | 导入提速：WAV 头时长、两路并发解码、渲染合并、WASM 锁、fMP4 时长下限保护；复审修补 5 处（结果丢失、AAC 按 ASC 分键、校正时长公式、WAV 头自洽、释放后采样率） |
 | V1.0.0 | 补够 40 / 60 分钟（最后追加副本使用完整原文件收尾）、「统一各片段音量」默认开启、默认格式 WAV；WorkBuddy 重新部署 |
 | V1.1.0 | UI/UX 全面优化（iOS 分组层级、列表成为视觉中心）；「↓ 跳至底部」「↑ 回到顶部」；审查修复 + UI 审计修复 4 项；两份审查日志与 v110 截图入库；后续移除 40 分钟目标提示与 iOS 内存保护并已发布 |
+| V1.2.0（本地待发布） | MP4/AAC 异常保护、安全采样率校正、体积预估复用 planMerge、大文件解码生命周期、文件名跨平台清洗、OPFS 隐私文案；重采样评估后保留线性插值 |
 
 ---
 

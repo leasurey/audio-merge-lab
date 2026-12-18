@@ -1341,4 +1341,273 @@ test('wavDurationSec: 立体声 48k 24bit 的一致头仍能正常计算', () =>
   assert.ok(Math.abs(d - 0.1) < 0.002, '应约为 0.1 秒，实际 ' + d);
 });
 
+
+/* ---------- V1.2.0：MP4/AAC 解析异常保护 / 时长校正 / 导出字节估算 ---------- */
+
+/** 构造可调参数的 MP4(AAC) 样本，覆盖 fixedSize、样本表、stsc、stco/co64 等变体 */
+function makeAacMp4(opts) {
+  opts = opts || {};
+  const B = (type, ...parts) => {
+    const body = Buffer.concat(parts);
+    const b = Buffer.alloc(8 + body.length);
+    b.writeUInt32BE(8 + body.length, 0);
+    b.write(type, 4, 'latin1');
+    body.copy(b, 8);
+    return b;
+  };
+  const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32BE(v >>> 0, 0); return b; };
+  const u16 = (v) => { const b = Buffer.alloc(2); b.writeUInt16BE(v & 0xffff, 0); return b; };
+  const u64 = (v) => {
+    const hi = Math.floor(v / 4294967296);
+    const lo = v - hi * 4294967296;
+    const b = Buffer.alloc(8);
+    b.writeUInt32BE(hi >>> 0, 0); b.writeUInt32BE(lo >>> 0, 4);
+    return b;
+  };
+  const channels = opts.channels != null ? opts.channels : 2;
+  const sampleRate = opts.sampleRate != null ? opts.sampleRate : 44100;
+
+  // esds：ES_Descriptor(3) → DecoderConfigDescriptor(4) → DecSpecificInfo(5)
+  const asc = Buffer.from([0x12, 0x10]);
+  const dsi = Buffer.concat([Buffer.from([0x05, 0x02]), asc]);
+  const dcdPayload = Buffer.concat([
+    Buffer.from([0x40, 0x15, 0, 0, 0]), u32(128000), u32(128000), dsi
+  ]);
+  const dcd = Buffer.concat([Buffer.from([0x04, dcdPayload.length]), dcdPayload]);
+  const esBody = Buffer.concat([u16(1), Buffer.from([0]), dcd]);
+  const esds = B('esds', Buffer.alloc(4), Buffer.concat([Buffer.from([0x03, esBody.length]), esBody]));
+  const mp4aBody = Buffer.concat([
+    Buffer.alloc(6), u16(1), Buffer.alloc(8),
+    u16(channels), u16(16), u16(0), u16(0),
+    u32(sampleRate * 65536), esds
+  ]);
+  const mp4a = B('mp4a', mp4aBody);
+  const stsd = B('stsd', Buffer.alloc(4), u32(1), mp4a);
+
+  const frameSizes = opts.frameSizes || [8, 8, 8];
+  const frameBufs = frameSizes.map((sz, i) => {
+    const b = Buffer.alloc(sz);
+    for (let k = 0; k < sz; k++) b[k] = (i + 1) & 0xff;
+    return b;
+  });
+  const chunks = opts.chunks || [frameSizes.map((_, i) => i)];
+  const chunksBuf = chunks.map((idxList) => Buffer.concat(idxList.map((i) => frameBufs[i])));
+  const payload = Buffer.concat(chunksBuf);
+
+  const declared = opts.declaredFrames != null ? opts.declaredFrames : frameSizes.length;
+  const fixedSize = opts.fixedSize || 0;
+  let stsz;
+  if (fixedSize > 0) {
+    stsz = B('stsz', Buffer.alloc(4), u32(fixedSize), u32(declared));
+  } else {
+    const entries = opts.tableEntries != null ? opts.tableEntries : frameSizes.length;
+    const sizes = [];
+    for (let i = 0; i < entries; i++) sizes.push(u32(frameSizes[i] != null ? frameSizes[i] : 8));
+    stsz = B('stsz', Buffer.alloc(4), u32(0), u32(declared), ...sizes);
+  }
+
+  let stscRows = opts.stscRows;
+  if (!stscRows) {
+    stscRows = [];
+    for (let ci = 0; ci < chunks.length; ci++) {
+      const cnt = chunks[ci].length;
+      if (ci === 0 || cnt !== chunks[ci - 1].length) stscRows.push([ci + 1, cnt]);
+    }
+  }
+  const stsc = B('stsc', Buffer.alloc(4), u32(stscRows.length),
+    ...stscRows.map((row) => Buffer.concat([u32(row[0]), u32(row[1]), u32(1)])));
+  const stts = B('stts', Buffer.alloc(4), u32(1), u32(declared), u32(1024));
+  const hdlr = B('hdlr', Buffer.alloc(4), u32(0), Buffer.from('soun', 'latin1'), Buffer.alloc(12));
+  const mdhd = B('mdhd', Buffer.alloc(4), u32(0), u32(0), u32(sampleRate),
+    u32(Math.max(1, Math.round(declared * 1024 / 44100))), u16(0), u16(0));
+
+  const base = 16 + 8; // ftyp(16) + mdat 头(8)
+  const autoOffsets = [];
+  let cursor = base;
+  chunksBuf.forEach((buf) => { autoOffsets.push(cursor); cursor += buf.length; });
+  const stcoOffsets = opts.chunkOffsets || autoOffsets;
+  const useCo64 = !!opts.useCo64;
+  const build = () => {
+    const co = useCo64
+      ? B('co64', Buffer.alloc(4), u32(stcoOffsets.length), ...stcoOffsets.map(u64))
+      : B('stco', Buffer.alloc(4), u32(stcoOffsets.length), ...stcoOffsets.map(u32));
+    const stbl = B('stbl', stsd, stts, stsc, stsz, co);
+    const minf = B('minf', B('smhd', Buffer.alloc(4), u16(0), u16(0)), stbl);
+    const trak = B('trak', B('mdia', mdhd, hdlr, minf));
+    const moov = B('moov', trak);
+    const ftyp = B('ftyp', Buffer.from('mp42', 'latin1'), u32(0));
+    const mdat = B('mdat', payload);
+    return Buffer.concat([ftyp, mdat, moov]);
+  };
+  return build();
+}
+
+test('mp4ExtractAac: fixedSize>0 与 co64 正常文件仍可解析（兼容性）', () => {
+  const f1 = new Uint8Array(makeAacMp4({ fixedSize: 8, frameSizes: [8, 8, 8] }));
+  const ex1 = Core.mp4ExtractAac(f1);
+  assert.ok(ex1, '固定样本长度应能解析：' + (Core.mp4ExtractAac.lastReason || ''));
+  assert.strictEqual(ex1.frames.length, 3);
+  assert.strictEqual(ex1.frames[0][0], 1);
+  assert.strictEqual(ex1.frames[2][0], 3);
+
+  const f2 = new Uint8Array(makeAacMp4({ useCo64: true, frameSizes: [8, 8] }));
+  const ex2 = Core.mp4ExtractAac(f2);
+  assert.ok(ex2, 'co64 应能解析：' + (Core.mp4ExtractAac.lastReason || ''));
+  assert.strictEqual(ex2.frames.length, 2);
+  assert.strictEqual(ex2.frames[1][0], 2);
+});
+
+test('mp4ExtractAac: 零长度样本被拒绝（包括样本表表项为 0）', () => {
+  const f = new Uint8Array(makeAacMp4({ frameSizes: [8, 0, 8] }));
+  assert.strictEqual(Core.mp4ExtractAac(f), null);
+  assert.ok(/帧长度无效/.test(Core.mp4ExtractAac.lastReason || ''), Core.mp4ExtractAac.lastReason);
+});
+
+test('mp4ExtractAac: stsz 样本大小表越界（表项不足）被拒绝', () => {
+  const f = new Uint8Array(makeAacMp4({ frameSizes: [8, 8, 8], declaredFrames: 3, tableEntries: 1 }));
+  assert.strictEqual(Core.mp4ExtractAac(f), null);
+  assert.ok(/样本大小表超出 box 范围/.test(Core.mp4ExtractAac.lastReason || ''), Core.mp4ExtractAac.lastReason);
+});
+
+test('mp4ExtractAac: 帧数超过安全上限或文件可容纳范围被拒绝', () => {
+  const huge = new Uint8Array(makeAacMp4({ fixedSize: 8, frameSizes: [8], chunks: [[0]], declaredFrames: 1000001 }));
+  assert.strictEqual(Core.mp4ExtractAac(huge), null);
+  assert.ok(/超过安全上限/.test(Core.mp4ExtractAac.lastReason || ''), Core.mp4ExtractAac.lastReason);
+
+  const beyond = new Uint8Array(makeAacMp4({ frameSizes: [8, 8, 8], declaredFrames: 5000 }));
+  assert.strictEqual(Core.mp4ExtractAac(beyond), null);
+  assert.ok(/超出文件可容纳范围/.test(Core.mp4ExtractAac.lastReason || ''), Core.mp4ExtractAac.lastReason);
+});
+
+test('mp4ExtractAac: 样本块偏移越界与样本数据越界被拒绝', () => {
+  const beyond = new Uint8Array(makeAacMp4({ fixedSize: 8, frameSizes: [8], chunks: [[0]], chunkOffsets: [999999] }));
+  assert.strictEqual(Core.mp4ExtractAac(beyond), null);
+  assert.ok(/块偏移越界/.test(Core.mp4ExtractAac.lastReason || ''), Core.mp4ExtractAac.lastReason);
+
+  const probe = makeAacMp4({ fixedSize: 8, frameSizes: [8], chunks: [[0]] });
+  const tail = new Uint8Array(makeAacMp4({ fixedSize: 8, frameSizes: [8], chunks: [[0]], chunkOffsets: [probe.length - 4] }));
+  assert.strictEqual(Core.mp4ExtractAac(tail), null);
+  assert.ok(/样本数据超出文件范围/.test(Core.mp4ExtractAac.lastReason || ''), Core.mp4ExtractAac.lastReason);
+});
+
+test('mp4ExtractAac: 非法 stsc（首块非 1 / 每块 0 帧 / 引用块数超出 stco）被拒绝', () => {
+  const f1 = new Uint8Array(makeAacMp4({ frameSizes: [8, 8, 8], stscRows: [[2, 3]] }));
+  assert.strictEqual(Core.mp4ExtractAac(f1), null);
+  assert.ok(/first_chunk 无效/.test(Core.mp4ExtractAac.lastReason || ''), Core.mp4ExtractAac.lastReason);
+
+  const f2 = new Uint8Array(makeAacMp4({ frameSizes: [8, 8, 8], stscRows: [[1, 0]] }));
+  assert.strictEqual(Core.mp4ExtractAac(f2), null);
+  assert.ok(/每块帧数为 0/.test(Core.mp4ExtractAac.lastReason || ''), Core.mp4ExtractAac.lastReason);
+
+  const f3 = new Uint8Array(makeAacMp4({ frameSizes: [8, 8], chunks: [[0], [1]], chunkOffsets: [24] }));
+  assert.strictEqual(Core.mp4ExtractAac(f3), null);
+  assert.ok(/引用的块数超出/.test(Core.mp4ExtractAac.lastReason || ''), Core.mp4ExtractAac.lastReason);
+});
+
+test('mp4ExtractAac: co64 偏移超出安全整数被拒绝', () => {
+  const f = new Uint8Array(makeAacMp4({ useCo64: true, fixedSize: 8, frameSizes: [8], chunks: [[0]],
+    chunkOffsets: [Math.pow(2, 53)] }));
+  assert.strictEqual(Core.mp4ExtractAac(f), null);
+  assert.ok(/块偏移为空或计数越界/.test(Core.mp4ExtractAac.lastReason || ''), Core.mp4ExtractAac.lastReason);
+});
+
+test('mp4ExtractAac: mp4a 声道数/采样率非法被拒绝', () => {
+  const f1 = new Uint8Array(makeAacMp4({ channels: 0 }));
+  assert.strictEqual(Core.mp4ExtractAac(f1), null);
+  assert.ok(/声道数无效/.test(Core.mp4ExtractAac.lastReason || ''), Core.mp4ExtractAac.lastReason);
+
+  const f2 = new Uint8Array(makeAacMp4({ sampleRate: 1000 }));
+  assert.strictEqual(Core.mp4ExtractAac(f2), null);
+  assert.ok(/采样率无效/.test(Core.mp4ExtractAac.lastReason || ''), Core.mp4ExtractAac.lastReason);
+});
+
+test('mp4AudioTrackDuration: 异常 mdhd（timescale=0 / 超一周 / 未知版本）返回 null', () => {
+  const B = (type, ...parts) => {
+    const body = Buffer.concat(parts);
+    const b = Buffer.alloc(8 + body.length);
+    b.writeUInt32BE(8 + body.length, 0); b.write(type, 4, 'latin1'); body.copy(b, 8);
+    return b;
+  };
+  const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32BE(v >>> 0, 0); return b; };
+  const u16 = (v) => { const b = Buffer.alloc(2); b.writeUInt16BE(v & 0xffff, 0); return b; };
+  const hdlr = B('hdlr', Buffer.alloc(4), u32(0), Buffer.from('soun', 'latin1'), Buffer.alloc(12));
+  const make = (ver, ts, dur) => new Uint8Array(B('moov', B('trak', B('mdia',
+    B('mdhd', Buffer.from([ver, 0, 0, 0]), u32(0), u32(0), u32(ts), u32(dur), u16(0), u16(0)),
+    hdlr))));
+  assert.strictEqual(Core.mp4AudioTrackDuration(make(0, 0, 44100)), null, 'timescale=0 必须拒绝');
+  assert.strictEqual(Core.mp4AudioTrackDuration(make(0, 1, 7 * 24 * 3600 + 1)), null, '超过一周必须拒绝');
+  assert.strictEqual(Core.mp4AudioTrackDuration(make(2, 44100, 44100)), null, '未知版本必须拒绝');
+  assert.strictEqual(Core.mp4AudioTrackDuration(make(0, 44100, 44100)), 1, '正常声明仍应返回 1 秒');
+});
+
+test('safeRateCorrection: 正常丢帧校正、3% 阈值、倍率与采样率范围边界', () => {
+  const ok = Core.safeRateCorrection(44100, 50, 54);
+  assert.ok(ok, '50/54 应校正');
+  assert.strictEqual(ok.rate, Math.round(44100 * 50 / 54));
+  assert.ok(ok.ratio > 0.92 && ok.ratio < 0.93);
+  assert.strictEqual(Core.safeRateCorrection(44100, 43.5, 44), null, '偏差 ≤3% 不校正');
+  assert.strictEqual(Core.safeRateCorrection(44100, 5, 54), null, '倍率 <0.25 拒绝');
+  assert.strictEqual(Core.safeRateCorrection(44100, 25, 100).rate, 11025, '倍率 0.25 边界可校正');
+  assert.strictEqual(Core.safeRateCorrection(44100, 400, 100).rate, 176400, '倍率 4 边界可校正');
+  assert.strictEqual(Core.safeRateCorrection(44100, 401, 100), null, '倍率 >4 拒绝');
+  assert.strictEqual(Core.safeRateCorrection(380000, 54, 50), null, '校正后采样率 >384000 拒绝');
+  assert.strictEqual(Core.safeRateCorrection(4200, 50, 54), null, '校正后采样率 <4000 拒绝');
+  [NaN, 0, -1, Infinity].forEach((bad) => {
+    assert.strictEqual(Core.safeRateCorrection(bad, 50, 54), null);
+    assert.strictEqual(Core.safeRateCorrection(44100, bad, 54), null);
+    assert.strictEqual(Core.safeRateCorrection(44100, 50, bad), null);
+  });
+});
+
+test('wavByteLength: 与 encodeWav 实际输出一致（8/16/24/32 位、单/立体声）', () => {
+  const mono = { sampleRate: 44100, channels: [new Float32Array(101)] };
+  const stereo = { sampleRate: 48000, channels: [new Float32Array(77), new Float32Array(77)] };
+  [8, 16, 24, 32].forEach((bits) => {
+    [mono, stereo].forEach((pcm) => {
+      const wav = Core.encodeWav(pcm, bits);
+      assert.strictEqual(Core.wavByteLength(pcm.channels[0].length, pcm.channels.length, bits),
+        wav.length, bits + 'bit/' + pcm.channels.length + 'ch 不一致');
+    });
+  });
+  assert.throws(() => Core.wavByteLength(10, 2, 12), /不支持的位深/);
+  assert.throws(() => Core.wavByteLength(0xffffffff, 2, 16), /RIFF/);
+});
+
+
+test('planMerge + wavByteLength: 剪切/重复/排序/间隔/声道混合场景与实际输出一致', () => {
+  const mk = (rate, chs, sec, freq) => {
+    const n = Math.round(rate * sec), arr = [];
+    for (let c = 0; c < chs; c++) {
+      const a = new Float32Array(n);
+      for (let i = 0; i < n; i++) a[i] = 0.25 * Math.sin(2 * Math.PI * freq * i / rate + c * 0.4);
+      arr.push(a);
+    }
+    return { sampleRate: rate, channels: arr };
+  };
+  const A = mk(48000, 2, 1.0, 440), B = mk(44100, 1, 0.75, 660), C = mk(96000, 1, 0.5, 880);
+  const S = (pcm, ts, te) => ({ name: 's', pcm: pcm, trimStart: ts || 0, trimEnd: te == null ? pcm.channels[0].length : te });
+  const cases = [
+    { segs: [S(A)], gapSec: 0 },
+    { segs: [S(A), S(B), S(C)], gapSec: 0 },
+    { segs: [S(A), S(A), S(C), S(C)], gapSec: 0 },                                   // 重复
+    { segs: [S(A, 4800, 28800), S(B, 4410, 26460)], gapSec: 0 },                      // 剪切（源帧）
+    { segs: [S(A), S(B), S(C), S(A)], gapSec: 0.5 },                                  // 自动间隔
+    { segs: [S(C), S(B), S(A)], gapSec: 0.2 },                                         // 排序
+  ];
+  cases.forEach((c) => {
+    const targetRate = Core.pickTargetRate(c.segs.map((x) => x.pcm.sampleRate));
+    const targetChannels = Core.pickTargetChannels(c.segs);
+    const opts = { targetSampleRate: targetRate, targetChannels: targetChannels, gapSec: c.gapSec, fadeMs: 8 };
+    const plan = Core.planMerge(c.segs, opts);
+    const merged = Core.concatSegments(c.segs, opts);
+    assert.strictEqual(plan.totalFrames, merged.channels[0].length, '计划帧数必须等于实际合并帧数');
+    const sumParts = plan.parts.reduce((a, p) => a + p.outFrames, 0);
+    assert.strictEqual(plan.totalFrames, sumParts + Math.round(c.gapSec * targetRate) * (plan.parts.length - 1),
+      '总帧数必须含段间间隔');
+    const wav = Core.encodeWav(merged, 16);
+    const estBytes = Core.wavByteLength(plan.totalFrames, plan.targetChannels, 16);
+    assert.strictEqual(estBytes, wav.length, 'WAV 预估字节必须与实际编码长度一致');
+  });
+});
+
 console.log('[audio-core] 全部通过：' + passed + ' 项测试');

@@ -27,7 +27,7 @@
   'use strict';
 
   /** 版本唯一权威值（README / 界面页脚 / package.json 均以此为源） */
-  var APP_VERSION = '1.1.0';
+  var APP_VERSION = '1.2.0';
 
   var DEFAULTS = {
     targetSampleRate: 44100, // 统一输出采样率（Hz）
@@ -51,7 +51,16 @@
     return { sampleRate: sampleRate, channels: chs };
   }
 
-  /** 线性插值重采样（单声道）。质量够用，且无外部依赖、可测试。 */
+  /**
+   * 线性插值重采样（单声道）。质量够用，且无外部依赖、可测试。
+   *
+   * V1.2.0 评估结论（保留快速路径，未更换算法）：
+   *   - 10s 单声道 48k→44.1k 约 7.8ms（Node），分块与一次性逐位一致，NaN/Inf=0；
+   *   - 降采样缺少抗混叠：48k→24k 的 15kHz 内容混叠衰减 0 dB，96k→44.1k 的 30kHz -2.69 dB；
+   *   - 原型窗函数 sinc FIR 可把上述混叠压到 -42.9 / -51.5 dB，但耗时增至 25.8×（48→44.1k）
+   *     与 93.6×（48→24k），60s 48k→44.1k 由 40.6ms 增至 1760ms，且近奈奎斯特带内信号会被额外衰减。
+   *   语音录音中超过目标奈奎斯特频率的内容很少，旧设备上的性能代价过高，故保留线性插值快速路径。
+   */
   function resampleChannel(channel, fromRate, toRate) {
     if (fromRate === toRate || channel.length === 0) {
       return channel.slice();
@@ -526,6 +535,33 @@
   /* ------------------------------------------------------------------ *
    * WAV 编码（RIFF/WAVE，PCM）
    * ------------------------------------------------------------------ */
+
+  /**
+   * WAV 输出文件字节数（44 字节头 + PCM 数据），按帧数 / 声道 / 位深计算。
+   * 与 encodeWav / streamMerge 的实际输出一致；参数非法或超 RIFF 4GB 上限时抛错。
+   *
+   * @param {number} numFrames 每声道帧数
+   * @param {number} numChannels 声道数（1~8）
+   * @param {number} [bitDepth=16] 8 / 16 / 24 / 32
+   * @returns {number}
+   */
+  function wavByteLength(numFrames, numChannels, bitDepth) {
+    bitDepth = bitDepth || 16;
+    if ([8, 16, 24, 32].indexOf(bitDepth) === -1) {
+      throw new Error('wavByteLength: 不支持的位深 ' + bitDepth);
+    }
+    if (!(numFrames >= 0) || !isFinite(numFrames)) {
+      throw new Error('wavByteLength: 帧数无效 ' + numFrames);
+    }
+    if (!(numChannels >= 1 && numChannels <= 8) || numChannels !== Math.floor(numChannels)) {
+      throw new Error('wavByteLength: 声道数无效 ' + numChannels);
+    }
+    var dataSize = Math.round(numFrames) * numChannels * (bitDepth / 8);
+    if (!isFinite(dataSize) || dataSize < 0 || dataSize > 0xffffffff - 36) {
+      throw new Error('WAV 输出超过 RIFF 格式上限（约 4 GB）：请改用 MP3 或分段合并');
+    }
+    return 44 + dataSize;
+  }
 
   /**
    * WAV 文件头（44 字节 RIFF/WAVE）。
@@ -1069,6 +1105,32 @@
   }
 
   /**
+   * 计算解码时长偏差对应的「安全采样率校正」。
+   *
+   * 仅当平台解出的时长与基准（音频轨时长 / 文件头时长）相差 >3% 才尝试校正：
+   *   correctedRate = round(decRate × declaredDur / trueDur)
+   * 校正前后都必须落在合理范围内（倍率 0.25~4、采样率 4000~384000 Hz）；
+   * 任一条件不成立返回 null，由调用方放弃校正并提示，绝不把异常倍率写进 PCM。
+   *
+   * @param {number} decRate 平台解码返回的采样率
+   * @param {number} declaredDur 平台解码返回的时长（秒）
+   * @param {number} trueDur 基准时长（秒）
+   * @returns {{rate:number, ratio:number, dev:number}|null}
+   */
+  function safeRateCorrection(decRate, declaredDur, trueDur) {
+    if (!(decRate > 0) || !isFinite(decRate)) return null;
+    if (!(declaredDur > 0) || !isFinite(declaredDur)) return null;
+    if (!(trueDur > 0) || !isFinite(trueDur)) return null;
+    var dev = Math.abs(declaredDur - trueDur) / trueDur;
+    if (dev <= 0.03) return null;
+    var ratio = declaredDur / trueDur;
+    if (!isFinite(ratio) || ratio < 0.25 || ratio > 4) return null;
+    var rate = Math.round(decRate * ratio);
+    if (!isFinite(rate) || rate < 4000 || rate > 384000) return null;
+    return { rate: rate, ratio: ratio, dev: dev };
+  }
+
+  /**
    * 短音频判定（「警告但保留」策略）。
    *
    * 只有 0 帧 / 非数 / 负时长才是真正的无效解码，必须交给降级链或报错；
@@ -1161,9 +1223,12 @@
         var size = u32(p);
         var type = tag(p + 4, 4);
         var hdr = 8;
-        if (size === 1) { size = u64(p + 8); hdr = 16; }
+        if (size === 1) {
+          if (p + 16 > end) break; // 64 位 largesize 头不完整
+          size = u64(p + 8); hdr = 16;
+        }
         else if (size === 0) { size = end - p; }
-        if (size < hdr || p + size > end) break;
+        if (!isFinite(size) || size < hdr || size > end - p) break;
         all.push({ type: type, start: p, end: p + size, hdr: hdr });
         if (CONTAINERS[type]) walk(p + hdr, p + size, depth + 1);
         p += size;
@@ -1203,9 +1268,12 @@
         var size = u32(p);
         var type = tag(p + 4, 4);
         var hdr = 8;
-        if (size === 1) { size = u64(p + 8); hdr = 16; }
+        if (size === 1) {
+          if (p + 16 > end) break;
+          size = u64(p + 8); hdr = 16;
+        }
         else if (size === 0) { size = end - p; }
-        if (size < hdr || p + size > end) break;
+        if (!isFinite(size) || size < hdr || size > end - p) break;
         list.push({ type: type, start: p, end: p + size, hdr: hdr });
         p += size;
       }
@@ -1233,8 +1301,12 @@
     /* stsd → 找 mp4a 条目。遍历全部条目而不是只看第一条：
      * 有些容器把其它条目（alac / ac-3 / 私有格式）排在前面。 */
     var stsdBody = stsd.start + stsd.hdr;
+    if (stsdBody + 8 > stsd.end) return bail('stsd 头部越界');
     var entryCount = u32(stsdBody + 4);
     if (entryCount < 1) return bail('stsd 条目数为 0');
+    if (entryCount > Math.floor((stsd.end - stsdBody - 8) / 8)) {
+      return bail('stsd 条目数超出 box 范围');
+    }
     var e = null, eSize = 0;
     var pEntry = stsdBody + 8;
     for (var ei = 0; ei < entryCount; ei++) {
@@ -1248,8 +1320,13 @@
       var fmt0 = tag(stsdBody + 12, 4).replace(/[^\x20-\x7e]/g, '');
       return bail('stsd 内没有 mp4a（AAC）条目，实际格式: ' + (fmt0 || '未知'));
     }
+    if (eSize < 36) return bail('mp4a 条目长度不足（无法读取声道/采样率）');
     var channels = u16(e + 24);
     var sampleRate = (u32(e + 32) >>> 16); // 16.16 定点，先取后用无符号右移
+    if (!(channels >= 1 && channels <= 8)) return bail('mp4a 声道数无效（' + channels + '）');
+    if (!(sampleRate >= 4000 && sampleRate <= 384000)) {
+      return bail('mp4a 采样率无效（' + sampleRate + ' Hz）');
+    }
 
     /* esds → AudioSpecificConfig。
      * 兼容三种入口形态（不同封装工具差异很大）：
@@ -1285,15 +1362,22 @@
         var l2 = descLen(pos + 1);
         if (l2.len <= 0 || l2.next + l2.len > limit) return null;
         var inner = l2.next;
+        var descEnd = l2.next + l2.len;
         if (t === 3) {
           inner += 3;                          // ES_ID(2) + flags(1)
+          if (inner > descEnd) return null;
           if (bytes[inner - 1] & 0x80) inner += 2;
-          if (bytes[inner - 1] & 0x40) inner += 1 + bytes[inner];
+          if (inner > descEnd) return null;
+          if (bytes[inner - 1] & 0x40) {
+            if (inner >= descEnd) return null;
+            inner += 1 + bytes[inner];
+          }
           if (bytes[inner - 1] & 0x20) inner += 2;
         } else {
           inner += 13;                         // objType(1)+bufSize(3)+maxBR(4)+avgBR(4)
         }
-        return ascFrom(inner, l2.next + l2.len, depth + 1);
+        if (inner > descEnd) return null;
+        return ascFrom(inner, descEnd, depth + 1);
       }
       return null;
     }
@@ -1322,13 +1406,24 @@
     if (!asc || asc.length < 2) return bail('esds 内未找到有效的 AudioSpecificConfig');
 
     // stsz → 每帧大小
+    var MAX_AAC_FRAMES = 1000000; // 约 6.5 小时 @44.1kHz；防伪造计数拖死主线程/吃光内存
     var szBody = stsz.start + stsz.hdr;
+    if (szBody + 12 > stsz.end) return bail('stsz 头部越界');
     var fixedSize = u32(szBody + 4);
     var frameCount = u32(szBody + 8);
     if (!frameCount) return bail('stsz 帧数为 0');
+    if (frameCount > MAX_AAC_FRAMES) return bail('stsz 帧数超过安全上限（' + frameCount + '）');
     /* 计数上界：stsz.entry_count 来自文件头，损坏/恶意文件可伪造 2^32 量级，
      * 让逐帧循环卡死主线程。每帧至少占 1 字节，因此不可能超过文件长度。 */
     if (frameCount > bytes.length) return bail('stsz 帧数超出文件可容纳范围');
+    var szTableStart = szBody + 12;
+    if (!fixedSize) {
+      if (frameCount > Math.floor((stsz.end - szTableStart) / 4)) {
+        return bail('stsz 样本大小表超出 box 范围');
+      }
+    } else if (fixedSize > bytes.length) {
+      return bail('stsz 固定样本长度超出文件大小（' + fixedSize + ' 字节）');
+    }
 
     // stsc → 每块帧数；stco/co64 → 块偏移
     function fullEntries(box, itemSize) {
@@ -1340,53 +1435,75 @@
       var list = [];
       for (var i = 0; i < cnt; i++) {
         // itemSize=4 → stco(32 位偏移)；itemSize=8 → co64(64 位偏移)
-        list.push(itemSize === 4 ? u32(body + 8 + i * 4) : u64(body + 8 + i * 8));
+        var offVal = itemSize === 4 ? u32(body + 8 + i * 4) : u64(body + 8 + i * 8);
+        if (!isFinite(offVal) || offVal < 0 || offVal > 9007199254740991) return null;
+        list.push(offVal);
       }
       return list;
     }
     var stscBody = stsc.start + stsc.hdr;
+    if (stscBody + 8 > stsc.end) return bail('stsc 头部越界');
     var scCount = u32(stscBody + 4);
     // stsc 每条目 12 字节；为 0 会让 scFirst[0]/scPer[0] 变成 undefined
-    if (!scCount || scCount > Math.floor(Math.max(0, stsc.end - stscBody - 8) / 12)) {
+    if (!scCount || scCount > Math.floor((stsc.end - stscBody - 8) / 12)) {
       return bail('stsc 条目数无效或超出 box 范围');
     }
     var scFirst = [], scPer = [];
     for (var m = 0; m < scCount; m++) {
-      scFirst.push(u32(stscBody + 8 + m * 12));       // 1-based 起始块号
-      scPer.push(u32(stscBody + 12 + m * 12));        // 每块帧数
+      var firstChunk = u32(stscBody + 8 + m * 12);    // 1-based 起始块号
+      var perChunk = u32(stscBody + 12 + m * 12);     // 每块帧数
+      if (!perChunk) return bail('stsc 第 ' + (m + 1) + ' 条每块帧数为 0');
+      if (m === 0 ? firstChunk !== 1 : firstChunk <= scFirst[m - 1]) {
+        return bail('stsc first_chunk 无效（条目 ' + (m + 1) + '：' + firstChunk + '）');
+      }
+      scFirst.push(firstChunk); scPer.push(perChunk);
     }
     var chunkOffsets = fullEntries(stco || co64, stco ? 4 : 8);
     if (!chunkOffsets || !chunkOffsets.length) return bail('stco/co64 块偏移为空或计数越界');
 
-    function chunkOffset(zeroBased) {
-      return stco ? u32(stco.start + stco.hdr + 8 + zeroBased * 4)
-        : u64(co64.start + co64.hdr + 8 + zeroBased * 8);
-    }
-
-    // 逐帧映射绝对偏移
+    // 逐帧映射绝对偏移（逐帧做边界/数值检查，异常立即终止，不返回半截帧表）
     var frames = [];
     var sampleIdx = 0;
     var scIdx = 0;
     var chunkIdx = scFirst[0] - 1; // 0-based
     var left = scPer[0];
-    var pos = chunkOffset(chunkIdx);
+    if (chunkIdx < 0 || chunkIdx >= chunkOffsets.length) {
+      return bail('stsc 起始块号超出 stco/co64 范围');
+    }
+    var pos = chunkOffsets[chunkIdx];
+    if (!isFinite(pos) || pos < 0 || pos > bytes.length) {
+      return bail('样本块偏移越界（第 ' + (chunkIdx + 1) + ' 块）');
+    }
     for (var fi = 0; fi < frameCount; fi++) {
-      var fsize = fixedSize > 0 ? fixedSize : u32(szBody + 12 + fi * 4);
-      if (pos + fsize > bytes.length) return bail('样本偏移超出文件范围（第 ' + fi + ' 帧）');
+      var fsize = fixedSize > 0 ? fixedSize : u32(szTableStart + fi * 4);
+      if (!isFinite(fsize) || fsize <= 0) {
+        return bail('stsz 第 ' + (fi + 1) + ' 帧长度无效（' + fsize + ' 字节）');
+      }
+      if (!isFinite(pos) || pos < 0) return bail('样本偏移无效（第 ' + (fi + 1) + ' 帧）');
+      if (pos > bytes.length || fsize > bytes.length - pos) {
+        return bail('样本数据超出文件范围（第 ' + (fi + 1) + ' 帧）');
+      }
       frames.push(bytes.subarray(pos, pos + fsize));
       pos += fsize;
       sampleIdx += 1;
       left--;
       if (left === 0 && fi < frameCount - 1) {
         chunkIdx++;
+        if (chunkIdx >= chunkOffsets.length) {
+          return bail('stsc 引用的块数超出 stco/co64（第 ' + (chunkIdx + 1) + ' 块）');
+        }
         /* stsc 的 first_chunk 是 1-based 的"起始块号"。
          * 当前块的 1-based 号 = chunkIdx + 1，必须与 scFirst 直接比较；
          * 旧实现写成 `chunkIdx + 1 >= scFirst - 1`（多减了 1），只有单条目 stsc 时
          * 才碰巧正确，遇到多条目（真实录屏/相机文件常见，实测 85 条）会提前切换，
          * 每块样本数取错 → 偏移逐步错位 → 尾部帧越界。 */
-        if (scIdx + 1 < scCount && chunkIdx + 1 >= scFirst[scIdx + 1]) scIdx++;
-        pos = chunkOffset(chunkIdx);
+        while (scIdx + 1 < scCount && chunkIdx + 1 >= scFirst[scIdx + 1]) scIdx++;
         left = scPer[scIdx];
+        if (!(left > 0)) return bail('stsc 每块帧数无效（第 ' + (scIdx + 1) + ' 条）');
+        pos = chunkOffsets[chunkIdx];
+        if (!isFinite(pos) || pos < 0 || pos > bytes.length) {
+          return bail('样本块偏移越界（第 ' + (chunkIdx + 1) + ' 块）');
+        }
       }
     }
 
@@ -1436,9 +1553,12 @@
         var size = u32(p);
         var type = tag(p + 4, 4);
         var hdr = 8;
-        if (size === 1) { size = u64(p + 8); hdr = 16; }
+        if (size === 1) {
+          if (p + 16 > end) break; // 64 位 largesize 头不完整
+          size = u64(p + 8); hdr = 16;
+        }
         else if (size === 0) { size = end - p; }
-        if (size < hdr || p + size > end) break;
+        if (!isFinite(size) || size < hdr || size > end - p) break;
         all.push({ type: type, start: p, end: p + size, hdr: hdr });
         if (CONTAINERS[type]) walk(p + hdr, p + size, depth + 1);
         p += size;
@@ -1465,15 +1585,20 @@
         var version = bytes[body];
         var timescale, duration;
         if (version === 1) {
+          if (body + 36 > mb.end) return null; // v1 mdhd body 至少 36 字节
           timescale = u32(body + 20); // fullbox(4)+creation(8)+modification(8)
           duration = u64(body + 24);
-        } else {
+        } else if (version === 0) {
+          if (body + 24 > mb.end) return null; // v0 mdhd body 至少 24 字节
           timescale = u32(body + 12); // fullbox(4)+creation(4)+modification(4)
           duration = u32(body + 16);
+        } else {
+          return null;
         }
-        if (!timescale) return null;
+        if (!(timescale > 0) || !(duration > 0) || duration > 9007199254740991) return null;
         var sec = duration / timescale;
-        return isFinite(sec) && sec > 0 ? sec : null;
+        // 声明时长必须是有限正数，且不超过一周（异常 mdhd 不拿来当校正基准）
+        return isFinite(sec) && sec > 0 && sec <= 7 * 24 * 3600 ? sec : null;
       }
     }
     return null;
@@ -1679,6 +1804,7 @@
     DEFAULTS: DEFAULTS,
     mergeOptions: mergeOptions,
     effectiveDurationSec: effectiveDurationSec,
+    safeRateCorrection: safeRateCorrection,
     assessShortAudio: assessShortAudio,
     pickTargetChannels: pickTargetChannels,
     createSilence: createSilence,
@@ -1691,6 +1817,7 @@
     pcmDurationSec: pcmDurationSec,
     pickTargetRate: pickTargetRate,
     encodeWav: encodeWav,
+    wavByteLength: wavByteLength,
     buildWavHeader: buildWavHeader,
     interleaveInt16WavChunk: interleaveInt16WavChunk,
     conformedFrameCount: conformedFrameCount,

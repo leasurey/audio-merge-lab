@@ -485,12 +485,18 @@ test('默认文件名为当日日期，不含 merge 等字样', () => {
     '下载 / 分享 / 保存链接三处都应使用统一命名函数');
 });
 
-test('结果区有重命名输入框，且文件名过滤非法字符与双扩展名', () => {
+test('结果区有重命名输入框，文件名做跨平台清洗与重复扩展名剥离', () => {
   assert.ok(html.includes('id="resultName"'), '模板缺少重命名输入框');
   assert.ok(html.includes('id="resultNameExt"'), '模板缺少扩展名提示');
-  assert.ok(app.includes("base.replace(/[\\\\/:*?\"<>|\\x00-\\x1f]/g, '_')"),
-    '未过滤文件系统非法字符');
-  assert.ok(app.includes("\\.(wav|mp3|m4a|webm|ogg|flac)$"), '未剥离用户输入的扩展名');
+  assert.ok(app.includes('function sanitizeResultBaseName(raw, ext, fallback)') &&
+    app.includes('function truncateUtf8Bytes(str, maxBytes)'), '缺少文件名清洗/截断函数');
+  assert.ok(app.includes("base.replace(/[\\\\/:*?\"<>|\\x00-\\x1f\\x7f]/g, '_')"),
+    '未过滤文件系统非法字符（含 DEL）');
+  assert.ok(app.includes('var extRe = /\\.(wav|mp3|m4a|aac|webm|ogg|flac)$/i;'), '未剥离重复扩展名');
+  assert.ok(app.includes("base = base.replace(/[. ]+$/g, '').trim();"), '未去除尾部点与空格');
+  assert.ok(app.includes("if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\\..*)?$/i.test(base)) base = '_' + base;"),
+    '未处理 Windows 保留设备名');
+  assert.ok(app.includes('var maxBytes = 255 - (cleanExt.length + 1);'), '缺少 255 字节上限');
   assert.ok(app.includes("$('resultName').value = todayDate();"), '合并完成未复位为当日日期');
   assert.ok(css.includes('.name-row input'), '缺少重命名输入框样式');
 });
@@ -752,13 +758,13 @@ test('V1.1.0 高级设置区分音频输出与界面外观，无嵌套灰底', (
   assert.ok(css.includes('.opt-section-title'));
 });
 
-test('V1.1.0 触控尺寸、600px 列表断点与版本号', () => {
+test('V1.1.0 触控尺寸、600px 列表断点；版本号与 package.json 保持一致', () => {
   assert.match(css, /\.tool-tile\s*\{[^}]*min-height:\s*48px/s);
   assert.match(css, /\.seg-act\s*\{[^}]*min-height:\s*44px/s);
   assert.match(css, /@media \(min-width:\s*600px\)\s*\{\s*li\.seg\s*\{[^}]*grid-template-columns:\s*28px minmax\(0, 1fr\) auto/s,
     '列表行需到 600px 才并排，避免 560px 剪切滑杆被挤窄');
-  assert.strictEqual(pkg.version, '1.1.0');
-  assert.ok(read('src/audio-core.js').includes("APP_VERSION = '1.1.0'"));
+  assert.strictEqual(pkg.version, '1.2.0');
+  assert.ok(read('src/audio-core.js').includes("APP_VERSION = '1.2.0'"));
 });
 
 test('V1.1.0 纯 UI 状态修补：剪切同步、失败态禁合成、分享采用重命名', () => {
@@ -958,6 +964,80 @@ test('记住输出偏好：首次默认 WAV，显式修改后沿用并校验脏�
   assert.ok(app.includes("setFormat(btn.dataset.fmt, true)"));
   assert.ok(app.includes("writePref(PREF_KEYS.bitrate, String(state.bitrate))") && app.includes("writePref(PREF_KEYS.gap, gap.toFixed(1))") && app.includes("writePref(PREF_KEYS.normalize, this.checked ? '1' : '0')"));
   assert.ok(app.includes("$('normalizeChk').checked = readPref(PREF_KEYS.normalize) !== '0';"));
+});
+
+
+/* ---------- 19. V1.2.0：可靠性与音频处理专项 ---------- */
+test('V1.2.0 MP4/AAC 解析加固与安全采样率校正已接入', () => {
+  const core = read('src/audio-core.js');
+  assert.ok(core.includes('function safeRateCorrection(decRate, declaredDur, trueDur)') &&
+    core.includes('function wavByteLength(numFrames, numChannels, bitDepth)'), '核心层缺少纯函数');
+  assert.ok(core.includes('var MAX_AAC_FRAMES = 1000000;') && core.includes('MAX_AAC_FRAMES') &&
+    core.includes('帧长度无效') && core.includes('样本大小表超出 box 范围') &&
+    core.includes('样本数据超出文件范围') && core.includes('stsc first_chunk 无效'), 'MP4 解析边界保护不完整');
+  assert.ok(app.includes('var corr = AudioCore.safeRateCorrection(decRate, declaredDur, trueDur);') &&
+    app.includes('未做速度校正'), '解码时长校正必须走安全范围');
+  assert.ok(app.includes("if (!(abRate > 0) || !isFinite(abRate) || !(abDur > 0) || !isFinite(abDur))"),
+    '平台解码返回无效采样率/时长需转降级链');
+  assert.ok(app.includes("if (!(decRate > 0) || !isFinite(decRate)) decRate = audioBuf.sampleRate;"),
+    '最终采样率需为有效正数');
+});
+
+test('V1.2.0 导出体积预估复用 planMerge（含间隔/剪切/声道），MP3 按帧、WAV 精确', () => {
+  assert.ok(app.includes('function planInputForEstimate(seg)') &&
+    app.includes('function buildEstimatedPlan()') && app.includes('function estimateExportBytes(info)'));
+  const estFn = app.slice(app.indexOf('function updateSizeEstimate()'), app.indexOf('/* ---------------- 列表渲染'));
+  assert.ok(estFn.includes('buildEstimatedPlan()') && estFn.includes('estimateExportBytes(info)'));
+  assert.ok(estFn.includes('含间隔') && estFn.includes('plan.gapFrames * Math.max(0, plan.parts.length - 1)'),
+    '体积预估需体现静音间隔');
+  assert.ok(app.includes('AudioCore.wavByteLength(plan.totalFrames, plan.targetChannels, 16)'), 'WAV 预估需按实际帧数与声道');
+  assert.ok(app.includes('Math.ceil(plan.totalFrames / 1152) + 1') &&
+    app.includes('Math.floor(144 * state.bitrate * 1000 / plan.targetSampleRate)'), 'MP3 预估需计帧长与开销');
+  const planFn = app.slice(app.indexOf('function buildEstimatedPlan()'), app.indexOf('function estimateExportBytes(info)'));
+  assert.ok(planFn.includes('AudioCore.planMerge(inputs, {') && planFn.includes('gapSec: gapSec'), '预估必须复用 planMerge');
+  const memFn = app.slice(app.indexOf('function estimateMergeBytes()'), app.indexOf('async function streamMerge(token, sink)'));
+  assert.ok(memFn.includes('estimateExportBytes(info)') && !/dur \* estimateTargetRate\(\)/.test(memFn),
+    '内存估算的输出体积也需走同一计划');
+  assert.ok(app.includes("$('gapValue').textContent = parseFloat(this.value).toFixed(1) + ' 秒';\n      updateSizeEstimate();"),
+    '间隔滑杆变化时需实时刷新体积估算');
+  assert.ok(app.includes('bytes = dur * 128000 / 8;'), 'M4A 预估按 128kbps 近似（真实位率由浏览器决定）');
+  const ee = app.slice(app.indexOf('function estimateExportBytes(info)'), app.indexOf('function enqueueFiles('));
+  assert.ok(ee.includes('overWavLimit = true') && ee.includes('} catch (eWav) {'),
+    '超过 WAV 单文件 4GB 上限时预估不得抛错（否则中断列表渲染）');
+  assert.ok(app.includes('if (est.overWavLimit) {') && app.includes('预计超过 WAV 单文件 4GB 上限'),
+    '超 4GB 预估仅展示说明，不改变格式选择');
+  assert.ok(app.includes('if (s.failed) return; // 失败片段不参与合成，也不能影响预估采样率') &&
+    app.includes("var live = state.segments.filter(function (s) { return !s.failed; });"),
+    '失败片段不得影响预估采样率与目标声道');
+  const decCatch2 = app.slice(app.indexOf('async function decodeSegment(seg)'), app.indexOf('function reportDecodeStatus('));
+  assert.ok((decCatch2.match(/seg\.duration = 0;/g) || []).length >= 1 &&
+    decCatch2.includes('seg.sampleRate = 0;') && decCatch2.includes('seg.channels = 0;'),
+    '解码失败需归零时长/采样率/声道，避免残留计入合计');
+});
+
+test('V1.2.0 大文件解码生命周期：读取中禁止复制、失败清空缓冲、取消即停', () => {
+  const copy = app.slice(app.indexOf('function copySegment(id)'), app.indexOf('/** 段数硬上限'));
+  assert.ok(copy.includes('var pending = decodingCount();') &&
+    copy.includes("refuse('有 ' + pending + ' 个片段正在读取，请稍后再试');"), '读取中复制会造成同 Blob 重复解码');
+  const sd = app.slice(app.indexOf('function startDecode(seg)'), app.indexOf('function finishDecode(seg)'));
+  assert.ok(sd.includes('seg.pcm = null;') && sd.includes('seg.audioBuffer = null;'), 'startDecode 异常需清理半成品');
+  const dec = app.slice(app.indexOf('async function decodeSegment(seg)'), app.indexOf('function reportDecodeStatus('));
+  assert.ok(/} catch \(err\) \{[\s\S]*seg\.pcm = null;[\s\S]*seg\.audioBuffer = null;/.test(dec),
+    'decodeSegment 失败需清理半成品');
+  const ens = app.slice(app.indexOf('async function ensureAllDecoded(token)'), app.indexOf('/** 合并内存估算'));
+  assert.ok(ens.includes('if (seg.failed) break;') && ens.includes('if (token !== state.mergeToken) throw canceledError(); // 取消后立即停止后续解码'),
+    '取消/失败后应及时停止后续解码');
+});
+
+test('V1.2.0 隐私文案：区分 OPFS 暂存、用户保存与局域网服务', () => {
+  const rd = read('README.md'), gd = read('guide.html'), ud = read('使用说明.md');
+  assert.ok(!rd.includes('关闭页面后不留存任何音频'), 'README 不得宣称关闭页面后无任何留存');
+  assert.ok(rd.includes('OPFS') && rd.includes('关闭页面后可能仍在'), 'README 需说明 OPFS 结果可能保留');
+  assert.ok(rd.includes('浏览器本地存储') && rd.includes('用户主动保存或分享') && rd.includes('局域网保存服务'),
+    'README 需区分三种落盘位置');
+  assert.ok(gd.includes('OPFS 里的结果文件可能在关闭页面后仍暂存于本站点存储'), 'guide 需说明 OPFS 暂存');
+  assert.ok(ud.includes('关闭页面后可能仍在') && ud.includes('OPFS'), '使用说明需说明 OPFS 暂存');
+  assert.ok(!/代码里没有上传这一步/.test(gd + ud), '不得使用过于绝对的"没有上传这一步"表述');
 });
 
 console.log('[ui/build] 全部通过：' + passed + ' 项检查');

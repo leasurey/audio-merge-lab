@@ -173,6 +173,17 @@ async function main() {
       /只支持单声道或立体声/);
   });
 
+  await test('MP3 体积预估公式：128/192kbps 与 lamejs 实际输出误差 <0.5%', async () => {
+    for (const [kbps, mono] of [[128, false], [192, false], [128, true]]) {
+      const base = sineStereo(440, 0.3, 1);
+      const pcm = mono ? { sampleRate: base.sampleRate, channels: [base.channels[0]] } : base;
+      const out = await Core.encodeMP3(pcm, { lamejs: lamejs, kbps: kbps });
+      const est = (Math.ceil(44100 / 1152) + 1) * Math.floor(144 * kbps * 1000 / 44100);
+      const err = Math.abs(out.length - est) / out.length;
+      assert.ok(err < 0.005, 'kbps=' + kbps + ' actual=' + out.length + ' est=' + est + ' err=' + (err * 100).toFixed(2) + '%');
+    }
+  });
+
   console.log('[mp3] 全部通过：' + passed + ' 项测试');
 }
 
