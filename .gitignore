@@ -15,3 +15,5 @@ __pycache__/
 
 # 根目录临时截图（非文档资产，不入库）
 /screenshot-*.png
+# 工具生成的 miora 索引文件（非项目资产，不入库）
+*.miora

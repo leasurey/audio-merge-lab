@@ -35,12 +35,39 @@
     mergedUrl: null,
     mergedExt: 'mp3',
     recordPending: false, // 录音权限请求进行中（防止连点产生多个 MediaRecorder/流）
+    resultSaved: false,   // 当前合成结果是否已触发过保存/分享/保存链接（用于离开页面提醒）
     serverReady: false    // 是否检测到局域网下载服务（tools/serve.js）
+  };
+
+  /* 目标时长提示：仅做文案提醒，不拦截合成（应用也用于非 40 分钟场景）。 */
+  var GOAL_MINUTES = 40;
+  var GOAL_SECONDS = GOAL_MINUTES * 60;
+  var WAV_LARGE_BYTES = 100 * 1024 * 1024; // 超过 100 MB 时在体积估算处建议改用 MP3
+  var BITRATES = [96, 128, 192, 256, 320];
+  var PREF_KEYS = {
+    format: 'aml-format',
+    bitrate: 'aml-bitrate',
+    gap: 'aml-gap',
+    normalize: 'aml-normalize'
   };
 
   // 拖拽排序状态（pointer events，一套代码兼容鼠标与触摸）
   var segDrag = null; // {id, li, pointerId}
   var pendingRender = false; // 拖拽期间被推迟的列表重建
+
+  /* 「↓ 跳至底部」辅助导航：只滚动到最后一个有效片段，不改数据/顺序/列表。
+     scroll/resize 监听仅在存在有效目标时挂载，空列表或全失败时立即解绑并清理待执行帧。 */
+  var jumpTargetLi = null;
+  var jumpListening = false;
+  var jumpRafId = 0;
+  var BACK_TOP_EPS = 24; // 距页首 24px 内视为已在顶部，「↑ 回到顶部」隐藏
+
+  /* 单条删除撤销：保留被删片段与原索引；新的列表结构改动会清掉过期撤销。
+     解码中的片段不进入撤销（避免与活动解码/队列竞态）。 */
+  var undoDelete = null; // { seg, index, timer }
+  var UNDO_TIMEOUT = 5000;
+  var RESULT_CLEARED_MSG = '列表已改动，上次合成结果已清除，请重新合成';
+  var resultClearedUntil = 0; // 短暂保持「结果已清除」提示，避免紧随其后的异步解码重绘把它冲掉
 
   /* 解码队列：最多两路并发。decodeAudioData 的等待时间占导入耗时的大头，
    * 串行执行时解码器在等 I/O 与元数据，CPU 是空闲的；但 PCM 与 AudioBuffer
@@ -175,6 +202,14 @@
     var m = Math.floor(sec / 60);
     var s = sec % 60;
     return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  /** 与「合计」使用同一套四舍五入后的整秒，避免出现「合计 40:00 · 还差 0:01」的矛盾文案 */
+  function goalProgressText(totalSec) {
+    var whole = Math.round(totalSec || 0);
+    if (whole <= 0) return '';
+    if (whole >= GOAL_SECONDS) return '已满足 ' + GOAL_MINUTES + ' 分钟';
+    return '还差 ' + fmtTime(GOAL_SECONDS - whole) + ' 到 ' + GOAL_MINUTES + ' 分钟';
   }
 
   function fmtSize(bytes) {
@@ -527,6 +562,10 @@
 
   function setBusy(busy) {
     state.busy = busy;
+    if (busy) {
+      clearUndoDelete(); // 合成期间所有删除/撤销入口关闭
+      resultClearedUntil = 0; // 进入新一轮合成，清掉上一轮「结果已清除」提示窗口
+    }
     $('btnImport').classList.toggle('disabled', busy);
     // 兼容模式入口也必须锁：它是 label[for=fileInputAny]，不加 disabled 时
     // 合并中仍可选文件并入列，绕过主按钮的 pointer-events:none 保护
@@ -569,9 +608,11 @@
       return;
     }
     /* 按钮上不写格式：格式在「高级设置」里，默认 WAV。
-       目标用户只需要知道"按一下会合成一个文件"。 */
+       目标用户只需要知道"按一下会合成一个文件"。
+       有无法读取的片段时合并必然被拒绝，直接禁用并把原因交给底栏提示。 */
     btn.textContent = '合成一个文件';
-    btn.disabled = state.segments.length === 0;
+    var hasFailed = state.segments.some(function (s) { return s.failed; });
+    btn.disabled = state.segments.length === 0 || hasFailed;
   }
 
   function cancelMerge() {
@@ -753,6 +794,7 @@
       refuse('已达到 ' + MAX_SEGMENTS + ' 个片段上限。可以先合成现有片段，再重新导入合成后的文件');
       return;
     }
+    clearUndoDelete(); // 列表结构改变，旧的删除撤销位置不再可靠
     var copy = makeSegmentCopy(seg, seg.name + ' 副本');
     state.segments.push(copy);
     if (copy.released) {
@@ -794,6 +836,7 @@
       return;
     }
 
+    clearUndoDelete(); // 重复操作会重建列表结构
     stopSegPlayback();
     var failed = state.segments.filter(function (s) { return s.failed; });
     var next = [];
@@ -872,6 +915,7 @@
       acc += closes ? Math.max(eff, src.duration || 0) : eff;
     }
 
+    clearUndoDelete(); // 整体复制/补够会重建列表结构
     stopSegPlayback();
     var copies = plan.map(function (src, idx) {
       var copy = makeSegmentCopy(src);
@@ -928,6 +972,7 @@
       usable[0] = usable[1];
       usable[1] = t2;
     }
+    clearUndoDelete(); // 随机排序会改变原索引
     stopSegPlayback();
     state.segments = usable.concat(failed);
     renderList();
@@ -992,6 +1037,8 @@
       added.push(seg);
     });
     if (!added.length) return;
+    clearUndoDelete(); // 新导入改变列表，旧撤销作废
+    resultClearedUntil = 0; // 全新导入开始，不再延续上一轮「结果已清除」提示
     renderList();
     setStatus('已加入 ' + added.length + ' 个文件，正在读取（' + added[0].name + '）…');
     added.forEach(function (seg) { decodeQueue.push(seg); });
@@ -1674,15 +1721,115 @@
       setStatus('当前正在合成，请先取消合成后再调整片段列表', true);
       return;
     }
-    var seg = state.segments.find(function (s) { return s.id === id; });
-    if (seg && state.playingId === id) stopSegPlayback();
-    if (seg && seg.url) { URL.revokeObjectURL(seg.url); seg.url = null; }
+    var idx = -1;
+    for (var i = 0; i < state.segments.length; i++) {
+      if (state.segments[i].id === id) { idx = i; break; }
+    }
+    if (idx < 0) return;
+    var seg = state.segments[idx];
+    clearUndoDelete(); // 新删除覆盖旧撤销
+    var hadResult = !!state.mergedBlob && !$('resultBox').hidden;
+    var canUndo = !seg.decoding; // 正在读取的片段不进入撤销，避免与解码队列竞态
+    if (state.playingId === id) stopSegPlayback();
+    if (seg.url) { URL.revokeObjectURL(seg.url); seg.url = null; }
     // 仍在排队、或正在解码的片段一并标记：否则解码完成后仍会写状态栏/重渲染，
     // 让用户看到"已解码「已删除的片段」"这种幽灵提示。
-    if (seg) seg.removed = true;
+    seg.removed = true;
     decodeQueue = decodeQueue.filter(function (q) { return q.id !== id; });
-    state.segments = state.segments.filter(function (s) { return s.id !== id; });
+    state.segments.splice(idx, 1);
+    if (canUndo) undoDelete = { seg: seg, index: idx, timer: 0 };
     renderList();
+    if (canUndo) {
+      showUndoDelete(seg, hadResult);
+    } else if (!hadResult) {
+      setStatus('已删除「' + seg.name + '」');
+      flashCoach('已删除「' + seg.name + '」', false);
+    }
+  }
+
+  /* ---------------- 删除撤销 / 失败片段批量清理 ---------------- */
+  function hideUndoUi() {
+    var btn = $('btnUndoDelete');
+    if (btn) btn.hidden = true;
+    document.documentElement.classList.remove('has-undo');
+  }
+
+  /** 清掉待撤销状态（不做列表重绘；由调用方随后 renderList / updateActionBar） */
+  function clearUndoDelete() {
+    if (undoDelete && undoDelete.timer) clearTimeout(undoDelete.timer);
+    undoDelete = null;
+    hideUndoUi();
+  }
+
+  function expireUndoDelete() {
+    if (!undoDelete) return;
+    undoDelete = null;
+    hideUndoUi();
+    // 撤销窗口已过：若状态栏还停在「可撤销」，同步改成已确认，避免误导
+    if ($('status').textContent.indexOf('可撤销') >= 0) setStatus('删除已确认');
+    if (state.segments.length === 0) {
+      updateStepStates();
+      $('actionBar').hidden = true;
+      updateCoach();
+    } else {
+      updateActionBar();
+    }
+  }
+
+  function showUndoDelete(seg, hadResult) {
+    var btn = $('btnUndoDelete');
+    var shortName = seg.name && seg.name.length > 16 ? seg.name.slice(0, 15) + '…' : (seg.name || '片段');
+    btn.setAttribute('aria-label', '撤销删除「' + (seg.name || '片段') + '」');
+    btn.hidden = false;
+    document.documentElement.classList.add('has-undo');
+    resultClearedUntil = 0; // 删除提示合并了「结果已清除」，不再单独续期
+    undoDelete.timer = setTimeout(expireUndoDelete, UNDO_TIMEOUT);
+    if (hadResult) {
+      var msg = '上次结果已清除；已删除「' + shortName + '」，可撤销';
+      setStatus(msg, true);
+      flashCoach(msg, true);
+    } else {
+      setStatus('已删除「' + shortName + '」，可撤销');
+      flashCoach('已删除「' + shortName + '」', false);
+    }
+  }
+
+  function undoDeleteSegment() {
+    if (state.busy) {
+      refuse('当前正在合成，请先取消合成后再撤销');
+      return;
+    }
+    if (!undoDelete) return;
+    var item = undoDelete;
+    if (item.timer) clearTimeout(item.timer);
+    undoDelete = null;
+    hideUndoUi();
+    item.seg.removed = false;
+    var idx = Math.max(0, Math.min(item.index, state.segments.length));
+    state.segments.splice(idx, 0, item.seg);
+    renderList();
+    var restoredName = item.seg.name && item.seg.name.length > 16 ? item.seg.name.slice(0, 15) + '…' : (item.seg.name || '片段');
+    setStatus('已恢复「' + item.seg.name + '」');
+    flashCoach('已恢复「' + restoredName + '」');
+  }
+
+  function removeFailedSegments() {
+    if (state.busy) {
+      refuse('当前正在合成，请先取消合成后再清理片段');
+      return;
+    }
+    var failed = state.segments.filter(function (s) { return s.failed; });
+    if (!failed.length) return;
+    clearUndoDelete();
+    failed.forEach(function (s) {
+      s.removed = true;
+      if (s.url) { URL.revokeObjectURL(s.url); s.url = null; }
+    });
+    decodeQueue = decodeQueue.filter(function (q) { return !q.removed; });
+    state.segments = state.segments.filter(function (s) { return !s.failed; });
+    renderList();
+    setStatus('已移除 ' + failed.length + ' 个无法读取的片段');
+    flashCoach('已移除 ' + failed.length + ' 个无法读取的片段');
   }
 
   /* ---------------- 片段试听 ---------------- */
@@ -1741,7 +1888,39 @@
     }
   }
 
-  function setFormat(fmt) {
+  /* ---------------- 输出偏好记忆 ----------------
+   * 首次访问仍默认 WAV；只有用户手动切换后才写入 localStorage，下次打开沿用。
+   * 读取时严格校验取值与当前浏览器编码能力，脏数据/不可用编码回退默认值。 */
+  function readPref(key) {
+    try { return window.localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function writePref(key, value) {
+    try { window.localStorage.setItem(key, value); } catch (e) { /* 隐私模式：仅本次生效 */ }
+  }
+  function canEncodeFormat(fmt) {
+    if (fmt === 'mp3') return !!(window.lamejs && typeof window.lamejs.Mp3Encoder === 'function');
+    if (fmt === 'm4a') return !!state.m4aSupported;
+    return fmt === 'wav';
+  }
+  function loadOutputPrefs() {
+    var fmt = readPref(PREF_KEYS.format);
+    if (fmt !== 'wav' && fmt !== 'mp3' && fmt !== 'm4a') fmt = 'wav';
+    if (!canEncodeFormat(fmt)) fmt = 'wav';
+    var br = parseInt(readPref(PREF_KEYS.bitrate), 10);
+    if (BITRATES.indexOf(br) < 0) br = 128;
+    state.bitrate = br;
+    $('bitrateSel').value = String(br);
+    var rawGap = readPref(PREF_KEYS.gap);
+    var gap = rawGap === null ? 0 : parseFloat(rawGap);
+    if (!isFinite(gap) || gap < 0 || gap > 3) gap = 0;
+    gap = Math.round(gap * 10) / 10; // 对齐 0.1 步长，避免浮点尾数写回
+    $('gapRange').value = String(gap);
+    $('gapValue').textContent = gap.toFixed(1) + ' 秒';
+    $('normalizeChk').checked = readPref(PREF_KEYS.normalize) !== '0'; // 默认开启
+    setFormat(fmt);
+  }
+
+  function setFormat(fmt, persist) {
     if (state.busy) return; // 合并期间格式已由 plan/编码器固定，禁止切换
     if (fmt === 'm4a' && !state.m4aSupported) return;
     state.format = fmt;
@@ -1753,6 +1932,7 @@
     updateFormatHint();
     updateSizeEstimate();
     updateMergeButton();
+    if (persist) writePref(PREF_KEYS.format, fmt);
   }
 
   /**
@@ -1801,9 +1981,14 @@
     if (state.format === 'wav') bytes = dur * rate * channels * 2;  // 16bit × 实际声道数
     else if (state.format === 'mp3') bytes = dur * state.bitrate * 1000 / 8;
     else bytes = dur * 128000 / 8;                                    // M4A 按 128kbps 估
-    $('sizeEst').textContent = '预计约 ' + fmtSize(bytes) +
+    var text = '预计约 ' + fmtSize(bytes) +
       '（' + Math.round(rate / 1000) + 'kHz · ' + (channels === 1 ? '单声道' : '立体声') +
       ' · 当前 ' + state.segments.length + ' 段合计 ' + fmtTime(dur) + '）';
+    if (state.format === 'wav' && bytes > WAV_LARGE_BYTES) {
+      var mp3Bytes = dur * state.bitrate * 1000 / 8;
+      text += '。文件较大，发微信建议改用 MP3（预计约 ' + fmtSize(mp3Bytes) + '）';
+    }
+    $('sizeEst').textContent = text;
   }
 
   /* ---------------- 列表渲染 ---------------- */
@@ -1822,20 +2007,50 @@
       state.mergedUrl = null;
     }
     state.mergedBlob = null;
+    state.resultSaved = false;
     $('resultBox').hidden = true;
+  }
+
+  /** 列表改动 / 清空导致既有合成结果被丢弃时，在始终可见的底栏给出明确提示 */
+  function announceResultCleared() {
+    resultClearedUntil = Date.now() + 4000;
+    setStatus(RESULT_CLEARED_MSG, true);
+    flashCoach(RESULT_CLEARED_MSG, true);
+  }
+
+  /** 离开页面提醒：合成中，或已有成品但尚未保存/分享/生成保存链接 */
+  function hasUnsavedWork() {
+    return state.busy || (!!state.mergedBlob && !state.resultSaved);
+  }
+
+  function onBeforeUnload(e) {
+    if (!hasUnsavedWork()) return undefined;
+    e.preventDefault();
+    e.returnValue = '';
+    return '';
   }
 
   function updateActionBar() {
     var bar = $('actionBar');
     updateStepStates(); // 空列表时底栏隐藏，但步骤状态仍要更新
     if (state.segments.length === 0) {
-      bar.hidden = true;
+      if (!undoDelete) {
+        bar.hidden = true;
+        updateCoach();
+        return;
+      }
+      // 删除最后一个片段后的短暂撤销窗口：保留底栏，让「撤销」可点
+      bar.hidden = false;
+      $('actionSummary').textContent = '0 段 · 列表为空';
       updateCoach();
       return;
     }
     bar.hidden = false;
     var decoding = decodingCount();
-    var text = state.segments.length + ' 段 · 合计 ' + fmtTime(totalDuration());
+    var total = totalDuration();
+    var text = state.segments.length + ' 段 · 合计 ' + fmtTime(total);
+    var goal = goalProgressText(total); // 仅提示是否达到 40 分钟，不阻止合成
+    if (goal) text += ' · ' + goal;
     if (decoding > 0) text = '正在读取 ' + decoding + ' 个…（' + text + '）';
     $('actionSummary').textContent = text;
     updateCoach();
@@ -1873,6 +2088,7 @@
   function updateCoach() {
     var p = $('coach');
     if (!p || coachTimer) return; // 临时提示优先，计时结束后自动回落
+    p.classList.remove('coach-error');
 
     if (state.busy) {
       p.textContent = '正在合成';   // 具体百分比由 setProgress 补上
@@ -1886,11 +2102,164 @@
       p.textContent = '正在读取音频，请稍候';
       return;
     }
+    if (state.segments.some(function (s) { return s.failed; })) {
+      p.textContent = '有片段无法读取，请删除后再合成';
+      p.classList.add('coach-error');
+      return;
+    }
     if (state.segments.length === 0) {
       p.textContent = '请先导入音频';
       return;
     }
     p.textContent = '点击「合成一个文件」开始处理';
+  }
+
+  /* ---------------- 「↓ 跳至底部」辅助导航 ---------------- */
+  /** 列表里最后一个有效片段行（跳过末尾的读取失败行） */
+  function findJumpTarget() {
+    var ul = $('segmentList');
+    if (!ul) return null;
+    for (var i = ul.children.length - 1; i >= 0; i--) {
+      var li = ul.children[i];
+      if (li.classList && li.classList.contains('seg') && !li.classList.contains('failed')) return li;
+    }
+    return null;
+  }
+
+  /** 目标行是否完整位于视口内且没有被底部固定栏遮挡 */
+  function isJumpTargetVisible() {
+    if (!jumpTargetLi || !document.documentElement.contains(jumpTargetLi)) return false;
+    var rect = jumpTargetLi.getBoundingClientRect();
+    var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    var bar = $('actionBar');
+    var barTop = (bar && !bar.hidden) ? bar.getBoundingClientRect().top : vh;
+    var limit = Math.min(barTop, vh) - 12; // 固定栏上方再留 12px，保证操作按钮也露出
+    return rect.top >= 0 && rect.bottom <= limit;
+  }
+
+  /** 只在显隐状态改变时写 DOM；不重排、不重建列表、不改片段数据 */
+  function updateJumpButtonVisibility() {
+    var btn = $('btnJumpBottom');
+    if (btn) {
+      var hide = !jumpTargetLi || isJumpTargetVisible();
+      if (btn.hidden !== hide) btn.hidden = hide;
+    }
+    var topBtn = $('btnBackTop');
+    if (topBtn) {
+      var foot = $('listFoot');
+      var y = window.pageYOffset || document.documentElement.scrollTop || 0;
+      var hideTop = !foot || foot.hidden || y <= BACK_TOP_EPS;
+      if (topBtn.hidden !== hideTop) topBtn.hidden = hideTop;
+    }
+  }
+
+  function cancelJumpCheck() {
+    if (!jumpRafId) return;
+    if (window.cancelAnimationFrame) window.cancelAnimationFrame(jumpRafId);
+    else clearTimeout(jumpRafId);
+    jumpRafId = 0;
+  }
+
+  /** 滚动/缩放高频事件合并到每帧最多一次几何读取 */
+  function scheduleJumpCheck() {
+    if (jumpRafId) return;
+    var run = function () {
+      jumpRafId = 0;
+      updateJumpButtonVisibility();
+    };
+    jumpRafId = window.requestAnimationFrame ? window.requestAnimationFrame(run) : setTimeout(run, 16);
+  }
+
+  function setJumpListeners(on) {
+    if (on === jumpListening) return;
+    jumpListening = on;
+    if (on) {
+      window.addEventListener('scroll', scheduleJumpCheck, false);
+      window.addEventListener('resize', scheduleJumpCheck, false);
+    } else {
+      window.removeEventListener('scroll', scheduleJumpCheck, false);
+      window.removeEventListener('resize', scheduleJumpCheck, false);
+      cancelJumpCheck();
+    }
+  }
+
+  /**
+   * 每次列表重建后同步目标与按钮状态（导入/复制/删除/重复/补够/排序/拖拽/清空都会走到）。
+   * 「回到顶部」位于列表底部，只要列表非空就可能随整页滚动，因此监听按列表存在与否挂载；
+   * 仅无有效跳转目标时只隐藏「跳至底部」，不提前解绑「回到顶部」需要的滚动检测。
+   */
+  function syncJumpButton() {
+    jumpTargetLi = findJumpTarget();
+    var btn = $('btnJumpBottom');
+    if (!jumpTargetLi) {
+      if (btn) btn.hidden = true;
+    }
+    if (state.segments.length === 0) {
+      var topBtn = $('btnBackTop');
+      if (topBtn) topBtn.hidden = true;
+      setJumpListeners(false);
+      return;
+    }
+    setJumpListeners(true);
+    updateJumpButtonVisibility();
+  }
+
+  /** 回到页面顶部：普通模式平滑滚动，减弱动态或旧内核直接定位；不改数据/列表/页面结构 */
+  function backToTop() {
+    var y = window.pageYOffset || document.documentElement.scrollTop || 0;
+    if (y <= BACK_TOP_EPS) {
+      updateJumpButtonVisibility();
+      return;
+    }
+    var reduce = false;
+    try {
+      reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (e) { /* 老内核无 matchMedia：按即时定位处理 */ }
+    var supportsSmooth = 'scrollBehavior' in document.documentElement.style;
+    if (supportsSmooth) {
+      window.scrollTo({ top: 0, left: 0, behavior: reduce ? 'auto' : 'smooth' });
+    } else {
+      window.scrollTo(0, 0);
+    }
+    scheduleJumpCheck(); // 即时定位（减弱动态）或平滑滚动期间都及时刷新显隐
+  }
+
+  function jumpToLastSegment() {
+    var target = jumpTargetLi;
+    if (!target || !document.documentElement.contains(target)) {
+      target = findJumpTarget();
+      jumpTargetLi = target;
+    }
+    if (!target) {
+      updateJumpButtonVisibility();
+      return;
+    }
+    if (isJumpTargetVisible()) {
+      updateJumpButtonVisibility();
+      return;
+    }
+
+    var reduce = false;
+    try {
+      reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (e) { /* 老内核无 matchMedia：按即时定位处理 */ }
+    var supportsSmooth = 'scrollBehavior' in document.documentElement.style;
+    if (supportsSmooth && typeof target.scrollIntoView === 'function') {
+      // 居中定位：无论目标行在列表末尾还是后面还有失败占位行，都完整露出且不贴底栏
+      target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+    } else {
+      /* 老内核不认 scrollIntoView 选项：保持整页自然滚动，手动把目标行居中到固定栏上方 */
+      var bar = $('actionBar');
+      var barH = (bar && !bar.hidden) ? bar.getBoundingClientRect().height : 0;
+      var vh = window.innerHeight || document.documentElement.clientHeight;
+      var visibleH = Math.max(180, vh - barH);
+      var rect = target.getBoundingClientRect();
+      var y = (window.pageYOffset || document.documentElement.scrollTop || 0) +
+        rect.top - Math.max(12, (visibleH - rect.height) / 2);
+      y = Math.max(0, Math.min(y, Math.max(0, document.documentElement.scrollHeight - vh)));
+      window.scrollTo(0, y);
+    }
+    scheduleJumpCheck(); // 即时定位（减弱动态）或平滑滚动期间都及时刷新显隐
   }
 
   /**
@@ -1909,6 +2278,7 @@
     if (listRenderTimer) { clearTimeout(listRenderTimer); listRenderTimer = null; }
     listRenderDirty = false;
     clearCoachFlash();
+    var hadResult = !keepResult && !!state.mergedBlob && !$('resultBox').hidden;
     if (!keepResult) hideResult();
     updateActionBar();
     updateSizeEstimate();
@@ -1921,17 +2291,27 @@
     /* 空列表时不显示"每行右边四个按钮…"和"清空列表"：没有行可操作，
        这两块只会让首屏更吵，也容易让人以为要先点"清空"。 */
     var noSeg = state.segments.length === 0;
+    $('listHead').hidden = noSeg;
     $('listLegend').hidden = noSeg;
     $('listFoot').hidden = noSeg;
+    var failedCount = 0;
+    state.segments.forEach(function (s) { if (s.failed) failedCount++; });
+    var cleanFailedBtn = $('btnRemoveFailed');
+    if (cleanFailedBtn) {
+      cleanFailedBtn.hidden = failedCount === 0;
+      cleanFailedBtn.textContent = failedCount > 0 ? '移除 ' + failedCount + ' 个无法读取的片段' : '';
+    }
 
-    if (state.segments.length === 0) {
+    if (noSeg) {
       ul.appendChild(el('li', 'empty', '暂无音频片段，请先导入音频。'));
       $('listCount').textContent = '0 段';
+      syncJumpButton();
+      if (hadResult) announceResultCleared();
       return;
     }
 
-    $('listCount').textContent =
-      state.segments.length + ' 段 · ' + fmtTime(totalDuration());
+    // 列表标题栏同时给出数量与总时长（与底部操作栏保持一致）
+    $('listCount').textContent = state.segments.length + ' 段 · 合计 ' + fmtTime(totalDuration());
 
     state.segments.forEach(function (seg, i) {
       var cls = 'seg';
@@ -1984,6 +2364,15 @@
 
       ul.appendChild(li);
     });
+
+    syncJumpButton();
+    if (hadResult) {
+      announceResultCleared();
+    } else if (resultClearedUntil && Date.now() < resultClearedUntil) {
+      // 复制已释放 PCM 的片段会立刻解码并触发另一次列表重绘：保住刚给出的清除提示
+      setStatus(RESULT_CLEARED_MSG, true);
+      flashCoach(RESULT_CLEARED_MSG, true);
+    }
   }
 
   /** 片段元信息文本（含剪切范围提示） */
@@ -2074,10 +2463,24 @@
     if (!li) return;
     var meta = li.querySelector('.seg-meta');
     if (meta) meta.textContent = segMetaText(seg);
+    var start = typeof seg.trimStart === 'number' ? seg.trimStart : 0;
+    var end = typeof seg.trimEnd === 'number' ? seg.trimEnd : seg.duration;
+    /* 滑杆与数字框互为镜像：拖动滑杆时数字框同步更新，输入数字时滑杆同步移动。
+       正在编辑的那个输入框不覆写，避免打断用户输入小数点或中间值。 */
+    var panel = li.querySelector('.trim-panel');
+    if (panel) {
+      var shortClip = seg.duration > 0 && seg.duration < 1;
+      var digits = shortClip ? 3 : 1;
+      var inputs = panel.querySelectorAll('[data-trim]');
+      for (var i = 0; i < inputs.length; i++) {
+        var input = inputs[i];
+        if (input === document.activeElement) continue;
+        var v = input.dataset.trim === 'start' ? start : end;
+        input.value = input.classList.contains('trim-num') ? v.toFixed(digits) : String(v);
+      }
+    }
     var times = li.querySelector('[data-role="trim-times"]');
     if (times) {
-      var start = typeof seg.trimStart === 'number' ? seg.trimStart : 0;
-      var end = typeof seg.trimEnd === 'number' ? seg.trimEnd : seg.duration;
       times.textContent = fmtSec(start) + ' → ' + fmtSec(end) +
         '（保留 ' + fmtSec(Math.max(0, end - start)) + '）';
     }
@@ -2190,6 +2593,7 @@
       $('btnRecord').classList.add('recording');
       $('recordDot').hidden = false;
       $('recordTime').textContent = '0:00';
+      $('recIndicator').classList.add('is-recording');
       state.recordTimer = setInterval(function () {
         $('recordTime').textContent = fmtTime((Date.now() - state.recordStart) / 1000);
       }, 250);
@@ -2215,6 +2619,8 @@
     $('btnRecord').textContent = '开始录音';
     $('btnRecord').classList.remove('recording');
     $('recordDot').hidden = true;
+    $('recIndicator').classList.remove('is-recording');
+    $('recordTime').textContent = '';
     var mr = state.mediaRecorder;
     state.mediaRecorder = null;
     if (mr && mr.stream) {
@@ -2930,6 +3336,8 @@
     state.mergedBlob = blob;
     state.mergedUrl = null; // 延迟创建：只在用户点「试听」/「分享」时生成
     state.mergedExt = ext;
+    state.resultSaved = false; // 新结果尚未保存/分享，离开页面前应提醒
+    resultClearedUntil = 0;
     var player = $('resultAudio');
     try { player.pause(); } catch (e) { /* 忽略 */ }
     player.removeAttribute('src');
@@ -2938,8 +3346,6 @@
     $('resultName').value = todayDate();
     $('resultNameExt').textContent = '.' + ext;
     $('nameHint').textContent = '默认使用当天日期命名，可自行修改。文件扩展名会自动添加。';
-    $('resultMeta').textContent = '时长 ' + fmtTime(meta.durationSec) +
-      ' · 大小 ' + fmtSize(blob.size) + ' · ' + ext.toUpperCase();
     $('resultBox').hidden = false;
     /* Android 上原生分享面板会把音频当「歌曲」弹出播放器，且无法把文件直接
      * 分享到微信；隐藏「分享」按钮，只保留「保存到设备」。iOS/桌面仍显示分享。 */
@@ -2951,6 +3357,10 @@
     $('btnSaveFile').hidden = false;   // 复位：iOS 兜底时可能被临时隐藏过
     $('saveBox').hidden = !state.serverReady;
     var big = blob.size > 60 * 1024 * 1024;
+    var wavLarge = ext === 'wav' && blob.size > WAV_LARGE_BYTES;
+    $('resultMeta').textContent = '时长 ' + fmtTime(meta.durationSec) +
+      ' · 大小 ' + fmtSize(blob.size) + ' · ' + ext.toUpperCase() +
+      (wavLarge ? ' · 文件较大，发微信建议改用 MP3' : '');
     updateStepStates();
     $('coach').textContent = '合成完成，可以试听或保存';
     setStatus('合成完成，请试听并确认结果' +
@@ -3057,7 +3467,10 @@
         var data = null;
         try { data = JSON.parse(xhr.responseText); } catch (e) { data = null; }
         if (xhr.status >= 200 && xhr.status < 300 && data && data.url) {
-          if (state.mergedBlob === blob) showSaveLink(data.url, data.name || filename, data.size || blob.size);
+          if (state.mergedBlob === blob) {
+            state.resultSaved = true; // 已生成可保存的直链，视为已完成导出交接
+            showSaveLink(data.url, data.name || filename, data.size || blob.size);
+          }
           finish(true);
         } else {
           setServerReady(false);
@@ -3138,6 +3551,7 @@
       setStatus('当前浏览器不支持保存，请改用系统浏览器（Chrome / Edge）打开本页', true);
       return;
     }
+    state.resultSaved = true; // 已交给浏览器下载管理器，离开页面不再重复警告
     if (isIOSDevice()) {
       showSaveLink(url, filename, size);
       $('saveHint').textContent = 'iOS 上若未自动保存，长按上方链接 →「下载链接文件」，' +
@@ -3186,16 +3600,16 @@
      */
     if (navigator.share && !isAndroidDevice()) {
       try {
-        /* 直接用已有的 blob 构造 File，不再 fetch(blobURL)：
-         * 那条路会把整个结果在内存里再物化一份。OPFS 落盘的 File 没有 MIME type，
-         * 必须包一层补上，否则部分系统的 share 会拒绝。 */
-        var file = (src instanceof File && src.type)
-          ? src
-          : new File([src], filename, { type: mime });
+        /* 始终用用户当前文件名重新包装：OPFS 落盘结果是 File，内部名是
+         * audio-merge-<时间戳>；若直接复用该 File，重命名后的名称不会进入
+         * 系统分享面板。用已有 Blob/File 作 part 构造新 File 仍是零拷贝引用，
+         * 不经过 fetch(blobURL)，不会把整包再读进内存。 */
+        var file = new File([src], filename, { type: mime });
         // 大文件时原生面板要先把数据交出去，可能等几秒；没有提示容易被当成卡死
         setStatus('正在打开系统分享面板…' + (size > 60 * 1024 * 1024 ? '（文件较大，需等待几秒）' : ''));
         await navigator.share({ files: [file], title: '合成音频', text: filename });
         if (state.mergedBlob !== src) return; // 分享期间结果已被替换：不覆盖新结果的状态
+        state.resultSaved = true; // 系统分享面板已接手
         setStatus('已打开系统分享面板：选「存储到文件」即可保存到「文件」App');
         return;
       } catch (e) {
@@ -3209,6 +3623,7 @@
     if (state.mergedBlob !== src) return; // URL 可能已被 hideResult() revoke
     var anchorOk = downloadViaAnchor(url, filename);
     if (anchorOk && !isIOS) {
+      state.resultSaved = true; // 浏览器已接手下载
       setStatus('已开始保存：' + filename);
       return;
     }
@@ -3216,6 +3631,7 @@
     // 4) iOS 兜底：给出可操作路径，不再自动跳播放器
     if (isIOS) {
       showSaveLink(url, filename, size);
+      state.resultSaved = true; // 已列出可长按保存的链接与手动步骤，避免永久离页警告
       $('saveHint').textContent = 'iPhone 没能直接保存「' + filename + '」（' + fmtSize(size) + '）。' +
         '按顺序试：① 长按上面的链接 →「下载链接文件」；' +
         '② 回到上面点「分享」→ 在系统面板里选「存储到文件」；' +
@@ -3285,6 +3701,7 @@
       var order = {};
       ids.forEach(function (id, i) { order[id] = i; });
       state.segments.sort(function (a, b) { return order[a.id] - order[b.id]; });
+      clearUndoDelete(); // 手动拖动后旧删除索引作废
       renderList();
       setStatus('顺序已调整');
     }
@@ -3306,6 +3723,24 @@
     $('btnImport').addEventListener('click', function () {
       warmAudioPipeline(); // 文件选择器打开前预热（移动端选择器要数秒）
     });
+
+    /* 键盘可达性：label[for] 本身不在 Tab 顺序里，而视觉隐藏的 input 获得焦点时
+       看不见焦点框。让 label 可聚焦并在 Enter/Space 时触发同一个 input；
+       触摸与鼠标仍走原生 label[for] 激活，不影响 iOS WKWebView 的文件选择。 */
+    function bindFileKeyboard(labelId, inputId) {
+      var label = $(labelId), input = $(inputId);
+      if (!label || !input) return;
+      label.addEventListener('keydown', function (e) {
+        var key = e.key;
+        if (key !== 'Enter' && key !== ' ' && key !== 'Spacebar' && e.keyCode !== 13 && e.keyCode !== 32) return;
+        e.preventDefault();
+        if (state.busy || input.disabled) return;
+        if (labelId === 'btnImport') warmAudioPipeline();
+        input.click();
+      });
+    }
+    bindFileKeyboard('btnImport', 'fileInput');
+    bindFileKeyboard('btnImportAny', 'fileInputAny');
 
     $('fileInput').addEventListener('change', handleFilePick);
     // 兼容模式入口：部分国产内核（X5/夸克/UC/厂商自带）对 accept 过滤有 bug，
@@ -3344,6 +3779,10 @@
     $('btnShuffle').addEventListener('click', shuffleSegments);
     $('btnFill40').addEventListener('click', function () { fillToMinutes(40); });
     $('btnFill60').addEventListener('click', function () { fillToMinutes(60); });
+    $('btnJumpBottom').addEventListener('click', jumpToLastSegment);
+    $('btnBackTop').addEventListener('click', backToTop);
+    $('btnUndoDelete').addEventListener('click', undoDeleteSegment);
+    $('btnRemoveFailed').addEventListener('click', removeFailedSegments);
 
     $('btnClear').addEventListener('click', function () {
       if (state.busy) { // 合并中清空列表同样不影响进行中的合并，只会造成困惑
@@ -3357,6 +3796,8 @@
         if (s.url) URL.revokeObjectURL(s.url);
       });
       state.segments = [];
+      clearUndoDelete();
+      resultClearedUntil = 0;
       hideResult();
       renderList();
       setStatus('已清空片段列表');
@@ -3419,12 +3860,14 @@
     $('formatGroup').addEventListener('click', function (e) {
       if (state.busy) return; // 事件层兜底，防止禁用状态被绕过
       var btn = e.target.closest('.seg-btn');
-      if (btn && !btn.disabled) setFormat(btn.dataset.fmt);
+      if (btn && !btn.disabled) setFormat(btn.dataset.fmt, true);
     });
 
     $('bitrateSel').addEventListener('change', function () {
       if (state.busy) { this.value = String(state.bitrate); return; }
-      state.bitrate = parseInt(this.value, 10) || 128;
+      var br = parseInt(this.value, 10);
+      state.bitrate = BITRATES.indexOf(br) >= 0 ? br : 128;
+      writePref(PREF_KEYS.bitrate, String(state.bitrate));
       updateSizeEstimate();
       updateFormatHint(); // 低位率的「反而更慢」提示需随选择实时刷新
     });
@@ -3439,6 +3882,21 @@
     $('gapRange').addEventListener('input', function () {
       $('gapValue').textContent = parseFloat(this.value).toFixed(1) + ' 秒';
     });
+    $('gapRange').addEventListener('change', function () {
+      var gap = parseFloat(this.value);
+      if (!isFinite(gap)) gap = 0;
+      gap = Math.max(0, Math.min(3, Math.round(gap * 10) / 10));
+      writePref(PREF_KEYS.gap, gap.toFixed(1));
+    });
+    $('normalizeChk').addEventListener('change', function () {
+      writePref(PREF_KEYS.normalize, this.checked ? '1' : '0');
+    });
+
+    /* 结果改名后需重新保存，恢复「未保存」离页提醒保护 */
+    $('resultName').addEventListener('input', function () {
+      if (state.mergedBlob) state.resultSaved = false;
+    });
+    window.addEventListener('beforeunload', onBeforeUnload);
   }
 
   /** 诊断面板用：把逐段增益压成一行 */
@@ -3463,7 +3921,7 @@
     try {
       bind();
       detectFormats();
-      setFormat('wav');
+      loadOutputPrefs(); // 首次默认 WAV；有显式保存的偏好时沿用并校验合法性
       syncThemeButtons(window.__AML_THEME__ ? window.__AML_THEME__.readPref() : 'auto');
       renderList();
       setStatus('点击「＋ 选择音频文件」导入音频。');

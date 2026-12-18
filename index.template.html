@@ -30,8 +30,8 @@
 <body>
 <div class="wrap">
 
-  <!-- 头部：名称 → 一句话作用 → 三步导览 → 隐私承诺 -->
-  <header class="app-header">
+  <!-- 头部：名称 → 三步导览 → 隐私承诺 -->
+  <header class="app-header" id="appTop">
     <div class="app-identity">
       <span class="app-mark" aria-hidden="true"><i></i><i></i><i></i></span>
       <div class="app-identity-text">
@@ -39,16 +39,15 @@
         <p class="app-subtitle">多段录音，一键合并</p>
       </div>
     </div>
-    <p class="app-intro">支持重复、随机排序和格式转换。本地处理，无需注册。</p>
-    <!-- 三步导览：与下方三张卡片的标题一一对应 -->
+    <!-- 三步导览：与下方三张卡片的标题一一对应；轻量文字导航，不抢卡片层级 -->
     <ol class="quick-steps" aria-label="三步完成">
       <li><b aria-hidden="true">1</b><span>导入音频</span></li>
       <li><b aria-hidden="true">2</b><span>重复与排序</span></li>
       <li><b aria-hidden="true">3</b><span>合成与保存</span></li>
     </ol>
     <div class="privacy-row">
-      <span class="privacy-chip">不上传 · 支持离线使用</span>
-      <a class="header-link" href="guide.html">详细说明 →</a>
+      <span class="privacy-chip">本地处理 · 文件不会上传</span>
+      <a class="header-link" href="guide.html">使用指南</a>
     </div>
   </header>
 
@@ -59,26 +58,26 @@
         <span class="step-badge" aria-hidden="true">1</span>
         <div class="card-head-text">
           <h2 id="step1Title">导入音频</h2>
-          <p class="card-desc">选择一个或多个音频文件，也可以直接录音。</p>
+          <p class="card-desc">选择音频文件，或直接录音。</p>
         </div>
       </div>
       <div class="card-body">
-        <div class="btn-row">
+        <div class="import-actions">
           <!-- label[for] 原生激活 file input：iOS WKWebView（Chrome/Edge/Firefox on iOS 均强制使用）
                不响应 JS 对 display:none 的 input 的程序化 click()，必须走 label 关联 + 视觉隐藏 -->
-          <label class="btn primary btn-xl" id="btnImport" for="fileInput">＋ 选择音频文件</label>
-          <button class="btn ghost btn-xl" id="btnRecord" type="button">🎙 开始录音</button>
+          <label class="btn primary btn-xl" id="btnImport" for="fileInput" role="button" tabindex="0">＋ 选择音频文件</label>
+          <button class="btn secondary btn-record" id="btnRecord" type="button">开始录音</button>
         </div>
-        <input type="file" id="fileInput" class="file-input-hidden" accept="audio/*,video/mp4,video/quicktime,video/x-m4v,.mp3,.m4a,.mp4,.mov,.m4v,.aac,.wav,.webm,.ogg,.flac" multiple>
+        <input type="file" id="fileInput" class="file-input-hidden" tabindex="-1" accept="audio/*,video/mp4,video/quicktime,video/x-m4v,.mp3,.m4a,.mp4,.mov,.m4v,.aac,.wav,.webm,.ogg,.flac" multiple>
         <!-- 兼容模式：部分国产内核（X5/夸克/UC/厂商自带）对 accept 过滤有已知 bug，
              会显示"没有音频文件"或直接不弹窗；此入口不过滤格式，选中后照常解码校验 -->
-        <input type="file" id="fileInputAny" class="file-input-hidden" multiple>
-        <label class="alt-import" for="fileInputAny" id="btnImportAny">无法找到音频文件？可以尝试选择「不过滤格式」。</label>
-        <div class="rec-indicator">
+        <input type="file" id="fileInputAny" class="file-input-hidden" tabindex="-1" multiple>
+        <label class="alt-import" for="fileInputAny" id="btnImportAny" role="button" tabindex="0">找不到音频文件？尝试兼容模式</label>
+        <div class="rec-indicator" id="recIndicator" aria-live="polite">
           <span class="rec-dot" id="recordDot" hidden></span>
           <span id="recordTime"></span>
         </div>
-        <p class="tip-line">手机录音通常保存在「语音备忘录」或「录音机」中。也可以选择设备中已有的音频文件。</p>
+        <p class="tip-line">录音通常保存在「语音备忘录」或「录音机」，也可以直接选择已有音频。</p>
       </div>
     </section>
 
@@ -88,38 +87,56 @@
         <span class="step-badge" aria-hidden="true">2</span>
         <div class="card-head-text">
           <h2 id="step2Title">重复与排序</h2>
-          <p class="card-desc">重复：按当前顺序重复整个片段列表。随机排序：随机调整片段顺序。</p>
+          <p class="card-desc">按当前顺序重复，或随机调整片段顺序。</p>
         </div>
-        <span class="count" id="listCount">0 段</span>
       </div>
 
-      <!-- 三个大方块按钮：一个按钮一个动作，下方小字写结果 -->
-      <div class="card-tools">
-        <button class="tool-tile" id="btnDup5" type="button">
-          <b>重复 5 次</b><span>总时长 ×5</span>
-        </button>
-        <button class="tool-tile" id="btnDup10" type="button">
-          <b>重复 10 次</b><span>总时长 ×10</span>
-        </button>
-        <button class="tool-tile" id="btnShuffle" type="button">
-          <b>随机排序</b><span>随机调整顺序</span>
-        </button>
-        <button class="tool-tile" id="btnFill40" type="button">
-          <b>补够 40 分钟</b><span>末段使用完整原文件</span>
-        </button>
-        <button class="tool-tile" id="btnFill60" type="button">
-          <b>补够 60 分钟</b><span>末段使用完整原文件</span>
-        </button>
+      <!-- 批量操作分组：重复 / 补足 / 顺序。核心操作并排，随机排序降低视觉权重。 -->
+      <div class="card-tools" role="group" aria-label="批量操作">
+        <div class="tool-row">
+          <span class="tool-label" id="toolRepeatLabel">重复</span>
+          <div class="tool-actions" role="group" aria-labelledby="toolRepeatLabel">
+            <button class="tool-tile" id="btnDup5" type="button" title="按当前顺序把整个列表重复 5 次">重复 5 次</button>
+            <button class="tool-tile" id="btnDup10" type="button" title="按当前顺序把整个列表重复 10 次">重复 10 次</button>
+          </div>
+        </div>
+        <div class="tool-row">
+          <span class="tool-label" id="toolFillLabel">补足</span>
+          <div class="tool-actions" role="group" aria-labelledby="toolFillLabel">
+            <button class="tool-tile" id="btnFill40" type="button" title="按当前顺序补到 40 分钟，末段使用完整原文件">补够 40 分钟</button>
+            <button class="tool-tile" id="btnFill60" type="button" title="按当前顺序补到 60 分钟，末段使用完整原文件">补够 60 分钟</button>
+          </div>
+        </div>
+        <div class="tool-row tool-row-quiet">
+          <span class="tool-label" id="toolOrderLabel">顺序</span>
+          <div class="tool-actions tool-actions-single" role="group" aria-labelledby="toolOrderLabel">
+            <button class="tool-tile tool-tile-quiet" id="btnShuffle" type="button" title="随机调整片段顺序">随机排序</button>
+          </div>
+        </div>
       </div>
-      <p class="tip-line tip-line-tight">重复操作可以叠加；「补够」按当前顺序补到目标时长，最后一段使用完整原文件收尾。</p>
+      <p class="tool-note">补够按当前顺序追加到目标时长，最后一段使用完整原文件收尾。</p>
 
       <div class="card-body card-body-flush">
-        <!-- 按钮直接写中文，不靠图标猜；拖动把手单独说明 -->
-        <p class="list-legend" id="listLegend">点击片段右侧按钮，可试听、剪切、复制或删除。拖动左侧手柄可调整片段顺序。</p>
+        <!-- 列表标题栏：左侧标题 + 数量/总时长，右侧轻量「跳至底部」辅助按钮。
+             空列表时整栏由 renderList 隐藏；按钮是否显示由最后一个有效片段是否完整可见决定。 -->
+        <div class="list-head" id="listHead" hidden>
+          <div class="list-head-row">
+            <div class="list-head-text">
+              <h3 class="list-title">音频片段</h3>
+              <span class="list-meta" id="listCount">0 段</span>
+            </div>
+            <button class="jump-bottom" id="btnJumpBottom" type="button" aria-label="跳转到最后一个音频片段" aria-controls="segmentList" hidden>↓ 跳至底部</button>
+          </div>
+          <!-- 按钮直接写中文，不靠图标猜；拖动把手单独说明 -->
+          <p class="list-legend" id="listLegend">点击片段右侧按钮，可试听、剪切、复制或删除。拖动左侧手柄可调整片段顺序。</p>
+          <button class="clean-failed" id="btnRemoveFailed" type="button" hidden></button>
+        </div>
         <ul class="seg-list" id="segmentList"></ul>
       </div>
       <div class="card-foot" id="listFoot">
-        <button class="btn ghost" id="btnClear" type="button">清空列表</button>
+        <button class="btn-quiet btn-clear-list" id="btnClear" type="button">清空列表</button>
+        <!-- 底部辅助导航：距页首 24px 内隐藏；点击平滑回到页面顶部（减弱动态时即时定位） -->
+        <button class="btn-quiet btn-back-top" id="btnBackTop" type="button" aria-label="回到页面顶部" aria-controls="appTop" hidden>↑ 回到顶部</button>
       </div>
     </section>
 
@@ -133,13 +150,14 @@
         </div>
       </div>
       <div class="card-body">
-        <p class="tip-line tip-line-top">WAV 无损、合成最快；体积约 10 MB/分钟，发微信前可在「高级设置」改用 MP3。</p>
-        <!-- 高级设置与下方操作提示合并为一个分组：两条分开的灰底会黏在一起 -->
+        <p class="tip-line tip-line-top">默认 WAV：无损、合成最快，约 10 MB/分钟；发微信可在「高级设置」改用 MP3。</p>
+        <!-- 高级设置与底部操作提示同属一个分组；只保留细分隔线，不叠多层灰底 -->
         <div class="adv-group">
         <details class="adv">
-          <summary>⚙️ 高级设置</summary>
+          <summary>高级设置</summary>
           <div class="adv-body">
-            <div class="opt-group">
+            <section class="opt-section" aria-label="音频输出设置">
+              <p class="opt-section-title">音频输出</p>
               <div class="opt-row">
                 <label class="opt-label">输出格式</label>
                 <div class="seg-control" id="formatGroup">
@@ -163,14 +181,6 @@
                 <input type="range" id="gapRange" min="0" max="3" step="0.1" value="0">
                 <output id="gapValue">0.0 秒</output>
               </div>
-              <div class="opt-row opt-row-theme">
-                <span class="opt-label">外观</span>
-                <div class="seg-control" id="themeGroup" role="group" aria-label="外观主题">
-                  <button type="button" class="seg-btn" data-theme-opt="auto">自动</button>
-                  <button type="button" class="seg-btn" data-theme-opt="light">浅色</button>
-                  <button type="button" class="seg-btn" data-theme-opt="dark">深色</button>
-                </div>
-              </div>
               <label class="checkbox-row" for="normalizeChk">
                 <input type="checkbox" id="normalizeChk" checked>
                 <span class="check-text">
@@ -178,7 +188,18 @@
                   <span class="check-sub">适用于不同片段音量差异较大的情况。</span>
                 </span>
               </label>
-            </div>
+            </section>
+            <section class="opt-section" aria-label="界面外观设置">
+              <p class="opt-section-title">界面外观</p>
+              <div class="opt-row opt-row-theme">
+                <span class="opt-label">主题</span>
+                <div class="seg-control" id="themeGroup" role="group" aria-label="外观主题">
+                  <button type="button" class="seg-btn" data-theme-opt="auto">自动</button>
+                  <button type="button" class="seg-btn" data-theme-opt="light">浅色</button>
+                  <button type="button" class="seg-btn" data-theme-opt="dark">深色</button>
+                </div>
+              </div>
+            </section>
             <p class="hint" id="formatHint"></p>
             <p class="hint" id="sizeEst"></p>
           </div>
@@ -245,7 +266,10 @@
     <div class="action-inner">
       <div class="action-text">
         <p class="coach" id="coach">请先导入音频</p>
-        <span class="action-summary" id="actionSummary"></span>
+        <div class="action-meta">
+          <span class="action-summary" id="actionSummary"></span>
+          <button class="action-undo" id="btnUndoDelete" type="button" aria-label="撤销删除" hidden>撤销</button>
+        </div>
       </div>
       <button class="btn primary btn-xl btn-merge" id="btnMerge" type="button">合成一个文件</button>
     </div>

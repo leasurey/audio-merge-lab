@@ -712,4 +712,248 @@ test('「统一各片段音量」默认开启（仍可手动关闭）', () => {
     'normalizeChk 必须默认带 checked，且仍由用户手动控制');
 });
 
+/* ---------- 15. V1.1.0 UI 全面优化 ---------- */
+test('V1.1.0 头部精简但保留品牌、三步导览与隐私承诺', () => {
+  assert.ok(!html.includes('class="app-intro"'), '移除额外说明段落');
+  assert.ok(html.includes('本地处理 · 文件不会上传'), '隐私承诺保留');
+  assert.ok(html.includes('使用指南'), '使用指南入口保留');
+  assert.match(html, /class="privacy-chip"/);
+});
+
+test('V1.1.0 第 2 步批量操作按 重复/补足/顺序 分组，随机排序降权', () => {
+  assert.strictEqual((html.match(/class="tool-label"/g) || []).length, 3);
+  ['重复', '补足', '顺序'].forEach((t) => assert.ok(html.includes('>' + t + '</span>'), '缺少分组标签 ' + t));
+  assert.strictEqual((html.match(/class="tool-tile"/g) || []).length, 4);
+  assert.match(html, /class="tool-tile tool-tile-quiet" id="btnShuffle"/);
+  assert.ok(html.includes('class="tool-note"'), '操作说明改为轻量文字');
+  assert.ok(!html.includes('总时长 ×5') && !html.includes('<span>末段使用完整原文件</span>'), '去掉按钮上的重复副标题');
+  assert.ok(css.includes('.tool-row') && css.includes('.tool-tile-quiet') && css.includes('.tool-note'));
+});
+
+test('V1.1.0 第一步主次分明，兼容入口与录音状态保留', () => {
+  assert.ok(html.includes('class="btn secondary btn-record"'), '录音改为中性次要按钮');
+  assert.match(html, /id="btnImport"[^>]*for="fileInput"[^>]*role="button" tabindex="0"/);
+  assert.match(html, /id="fileInput"[^>]*tabindex="-1"/);
+  assert.match(html, /id="btnImportAny"[^>]*role="button" tabindex="0"/);
+  assert.ok(app.includes("bindFileKeyboard('btnImport', 'fileInput')") &&
+    app.includes("bindFileKeyboard('btnImportAny', 'fileInputAny')"), '键盘触发导入/兼容入口需绑定');
+  assert.ok(app.includes("$('recIndicator').classList.add('is-recording')") &&
+    app.includes("$('recIndicator').classList.remove('is-recording')"), '录音指示器需显隐切换');
+  assert.ok(css.includes('.rec-indicator.is-recording') && css.includes('.alt-import'));
+});
+
+test('V1.1.0 高级设置区分音频输出与界面外观，无嵌套灰底', () => {
+  assert.strictEqual((html.match(/class="opt-section"/g) || []).length, 2);
+  assert.ok(html.indexOf('音频输出') < html.indexOf('id="themeGroup"') &&
+    html.indexOf('界面外观') < html.indexOf('id="themeGroup"'), '外观分组标题需位于主题控件之前');
+  assert.ok(html.indexOf('id="formatGroup"') < html.indexOf('界面外观'), '格式控件属于音频输出分组');
+  const cssAdv = css.slice(css.indexOf('.adv-group'), css.indexOf('.opt-section'));
+  assert.ok(!/background:\s*var\(--fill\)/.test(cssAdv), '高级设置分组不再使用大块灰底');
+  assert.ok(css.includes('.opt-section-title'));
+});
+
+test('V1.1.0 触控尺寸、600px 列表断点与版本号', () => {
+  assert.match(css, /\.tool-tile\s*\{[^}]*min-height:\s*48px/s);
+  assert.match(css, /\.seg-act\s*\{[^}]*min-height:\s*44px/s);
+  assert.match(css, /@media \(min-width:\s*600px\)\s*\{\s*li\.seg\s*\{[^}]*grid-template-columns:\s*28px minmax\(0, 1fr\) auto/s,
+    '列表行需到 600px 才并排，避免 560px 剪切滑杆被挤窄');
+  assert.strictEqual(pkg.version, '1.1.0');
+  assert.ok(read('src/audio-core.js').includes("APP_VERSION = '1.1.0'"));
+});
+
+test('V1.1.0 纯 UI 状态修补：剪切同步、失败态禁合成、分享采用重命名', () => {
+  const refresh = app.slice(app.indexOf('function refreshSegRow('), app.indexOf('function trimTargetFrom('));
+  assert.ok(refresh.includes('input === document.activeElement') &&
+    refresh.includes("input.dataset.trim === 'start' ? start : end"), '滑杆与数字框需互为镜像');
+  const mergeBtn = app.slice(app.indexOf('function updateMergeButton('), app.indexOf('function cancelMerge('));
+  assert.ok(mergeBtn.includes('hasFailed') &&
+    mergeBtn.includes('state.segments.length === 0 || hasFailed'), '存在失败片段时禁用合成按钮');
+  const coach = app.slice(app.indexOf('function updateCoach('), app.indexOf(' * 渲染片段列表'));
+  assert.ok(coach.includes('有片段无法读取，请删除后再合成') &&
+    coach.includes("classList.add('coach-error')"), '失败原因需在底栏显示');
+  assert.ok(app.includes('var file = new File([src], filename, { type: mime });'),
+    '系统分享必须使用当前重命名');
+  assert.ok(app.includes("$('listCount').textContent = state.segments.length + ' 段 · 合计 ' + fmtTime(totalDuration());"),
+    '列表标题栏显示数量与总时长');
+});
+
+/* ---------- 16. 「↓ 跳至底部」辅助导航 ---------- */
+test('跳至底部：列表标题栏包含标题/数量总时长/轻量辅助按钮', () => {
+  const headAt = html.indexOf('id="listHead"');
+  const btnAt = html.indexOf('id="btnJumpBottom"');
+  assert.ok(headAt > 0 && btnAt > headAt && btnAt < html.indexOf('id="segmentList"'), '按钮应在列表标题栏、片段列表之前');
+  assert.ok(!html.includes('<span class="count" id="listCount">'), '旧卡片头数量块应移除');
+  assert.ok(html.indexOf('id="listCount"') > headAt && html.indexOf('id="listCount"') < btnAt, '数量与总时长位于标题栏左侧');
+  assert.ok(html.indexOf('<h3 class="list-title">音频片段</h3>') > headAt);
+  assert.match(html, /<button class="jump-bottom" id="btnJumpBottom" type="button" aria-label="跳转到最后一个音频片段" aria-controls="segmentList" hidden>↓ 跳至底部<\/button>/);
+  assert.ok(btnAt < html.indexOf('id="actionBar"'), '辅助按钮不放入底部固定操作栏');
+  assert.ok(btnAt > html.indexOf('id="btnFill60"'));
+});
+
+test('跳至底部：CSS 轻量辅助样式、44px 点击区与不改造整页滚动', () => {
+  const jumpCss = css.slice(css.indexOf('.jump-bottom'), css.indexOf('.list-legend'));
+  assert.match(jumpCss, /min-height:\s*44px/);
+  assert.match(jumpCss, /background:\s*transparent/);
+  assert.match(jumpCss, /color:\s*var\(--act-ink\)/);
+  assert.ok(!/position:\s*fixed/.test(jumpCss), '辅助按钮不得悬浮固定');
+  assert.match(css, /@media \(min-width:\s*600px\)[\s\S]*?\.jump-bottom\s*\{[^}]*min-height:\s*36px/,
+    '桌面端降低视觉权重');
+  const ulCss = css.slice(css.indexOf('ul.seg-list'), css.indexOf('ul.seg-list li.empty'));
+  assert.ok(!/overflow-y|max-height|(^|[^-])height:/.test(ulCss), '不得给片段列表加固定高度或独立滚动条');
+});
+
+test('跳至底部：只滚动到最后一个有效片段，且不改数据/顺序/列表', () => {
+  const fn = app.slice(app.indexOf('function findJumpTarget('), app.indexOf('   * 渲染片段列表。'));
+  assert.ok(fn.includes("li.classList.contains('seg') && !li.classList.contains('failed')"), '目标需跳过末尾失败行');
+  assert.ok(fn.includes('for (var i = ul.children.length - 1; i >= 0; i--)'), '需从列表末尾向前找有效片段');
+  assert.ok(fn.includes("target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' })"),
+    '按减弱动态切换平滑/即时滚动');
+  assert.ok(fn.includes("matchMedia('(prefers-reduced-motion: reduce)')"));
+  assert.ok(fn.includes("window.addEventListener('scroll', scheduleJumpCheck") &&
+    fn.includes("window.removeEventListener('scroll', scheduleJumpCheck"), '滚动监听需按目标生命周期挂载与清理');
+  assert.ok(fn.includes('window.requestAnimationFrame') && fn.includes('cancelJumpCheck()'),
+    '高频滚动检查需 rAF 合并并可取消');
+  const jumpFn = app.slice(app.indexOf('function jumpToLastSegment('), app.indexOf('   * 渲染片段列表。'));
+  assert.ok(!/state\.segments\s*=|state\.segments\.(push|splice|sort|pop|shift)|renderList\(|doMerge\(|enqueueFiles\(/.test(jumpFn),
+    '跳转函数不得改数据、重排或重建列表');
+  assert.ok(app.includes("$('btnJumpBottom').addEventListener('click', jumpToLastSegment)"), '按钮需绑定真实点击处理');
+});
+
+test('跳至底部：随列表重建同步、空/全失败隐藏并清理监听', () => {
+  const rl = app.slice(app.indexOf('function renderList(keepResult)'), app.indexOf('function segMetaText('));
+  assert.ok(rl.includes("$('listHead').hidden = noSeg;"), '空列表时隐藏列表标题栏');
+  assert.ok((rl.match(/syncJumpButton\(\);/g) || []).length >= 2, '空列表分支与完整重建末尾都需同步按钮状态');
+  assert.ok(rl.includes("$('listCount').textContent = state.segments.length + ' 段 · 合计 ' + fmtTime(totalDuration());"));
+  const sync = app.slice(app.indexOf('function syncJumpButton()'), app.indexOf('function backToTop('));
+  assert.ok(sync.includes('if (!jumpTargetLi)') && sync.includes("$('btnJumpBottom')") &&
+    sync.includes("$('btnBackTop')") && sync.includes('setJumpListeners(false)'),
+    '无有效跳转目标时隐藏跳至底部；列表为空时同时隐藏回到顶部并解绑监听');
+  assert.ok(!sync.includes('renderList('), '按钮状态更新不能触发列表重建');
+});
+
+/* ---------- 17. 「↑ 回到顶部」辅助导航 ---------- */
+test('回到顶部：列表底部轻量按钮与 44px/36px 响应式点击区', () => {
+  const footAt = html.indexOf('id="listFoot"');
+  const clearAt = html.indexOf('id="btnClear"');
+  const topAt = html.indexOf('id="btnBackTop"');
+  assert.ok(footAt > html.indexOf('id="segmentList"') && clearAt > footAt && topAt > clearAt, '按钮位于列表底部、清空列表右侧');
+  assert.ok(topAt < html.indexOf('id="actionBar"'), '不放入底部固定操作栏');
+  assert.match(html, /<button class="btn-quiet btn-clear-list" id="btnClear" type="button">清空列表<\/button>/);
+  assert.match(html, /<button class="btn-quiet btn-back-top" id="btnBackTop" type="button" aria-label="回到页面顶部" aria-controls="appTop" hidden>↑ 回到顶部<\/button>/);
+  assert.ok(html.includes('<header class="app-header" id="appTop">'), '回到顶部需指向页面顶部锚点');
+  const quietCss = css.slice(css.indexOf('.btn-quiet {'), css.indexOf('.btn-clear-list {'));
+  assert.match(quietCss, /min-height:\s*44px/);
+  assert.match(quietCss, /background:\s*transparent/);
+  assert.match(quietCss, /color:\s*var\(--act-ink\)/);
+  assert.ok(!/position:\s*fixed/.test(quietCss), '不得做成悬浮按钮');
+  assert.match(css, /\.card-foot\s*\{[^}]*justify-content:\s*space-between/s);
+  assert.match(css, /@media \(min-width:\s*600px\)[\s\S]*?\.card-foot \.btn-quiet\s*\{[^}]*min-height:\s*36px/,
+    '桌面端降低视觉权重');
+  assert.match(css, /\.btn-clear-list\s*\{[^}]*color:\s*var\(--label-2\)/);
+});
+
+test('回到顶部：平滑/减弱动态切换、不改数据且不重建列表', () => {
+  const fn = app.slice(app.indexOf('function backToTop()'), app.indexOf('   * 渲染片段列表。'));
+  assert.ok(fn.includes("matchMedia('(prefers-reduced-motion: reduce)')"), '需读取减弱动态偏好');
+  assert.ok(fn.includes("window.scrollTo({ top: 0, left: 0, behavior: reduce ? 'auto' : 'smooth' })"),
+    '普通模式平滑回顶，减弱动态时即时定位');
+  assert.ok(fn.includes('window.scrollTo(0, 0)'), '旧内核回退为即时回顶');
+  assert.ok(!/state\.segments\s*=|state\.segments\.(push|splice|sort|pop|shift)|renderList\(|doMerge\(|enqueueFiles\(/.test(fn),
+    '回到顶部不得改数据、重排、重建列表或触发合成');
+  assert.ok(app.includes("$('btnBackTop').addEventListener('click', backToTop)"), '按钮需绑定真实点击处理');
+  assert.ok(app.includes('var BACK_TOP_EPS = 24;'));
+});
+
+test('回到顶部：距页首 24px 内隐藏、滚动即时更新并复用单一监听', () => {
+  const upd = app.slice(app.indexOf('function updateJumpButtonVisibility()'), app.indexOf('function cancelJumpCheck('));
+  assert.ok(upd.includes("$('btnBackTop')") && upd.includes('foot.hidden') && upd.includes('y <= BACK_TOP_EPS'),
+    '回到顶部显隐需结合列表存在与页首距离');
+  const sync = app.slice(app.indexOf('function syncJumpButton()'), app.indexOf('function backToTop('));
+  assert.ok(sync.includes('state.segments.length === 0') && sync.includes("$('btnBackTop')") &&
+    sync.includes('setJumpListeners(false)') && sync.includes('setJumpListeners(true)'),
+    '列表非空时复用现有滚动监听；清空时隐藏回到顶部并解绑');
+  assert.ok(sync.includes('if (!jumpTargetLi)') && sync.includes("$('btnJumpBottom')"),
+    '仅有失败行时只隐藏跳至底部，不中断回到顶部的滚动检测');
+});
+
+/* ---------- 18. 功能审查日志修复（P0/P1/P2 体验与稳健性） ---------- */
+test('40 分钟目标提示：仅文案提醒、不拦截合成；大体积 WAV 动态建议 MP3', () => {
+  assert.ok(app.includes('var GOAL_MINUTES = 40;') && app.includes('function goalProgressText('));
+  assert.ok(app.includes("return '已满足 ' + GOAL_MINUTES + ' 分钟';"));
+  assert.ok(app.includes("return '还差 ' + fmtTime(GOAL_SECONDS - whole) + ' 到 ' + GOAL_MINUTES + ' 分钟';"));
+  const bar = app.slice(app.indexOf('function updateActionBar()'), app.indexOf('function updateStepStates()'));
+  assert.ok(bar.includes('var goal = goalProgressText(total)') && bar.includes("if (goal) text += ' · ' + goal;"));
+  const merge = app.slice(app.indexOf('async function doMerge()'), app.indexOf('function encodeM4AScheduled('));
+  assert.ok(!/GOAL_SECONDS|goalProgressText/.test(merge), '40 分钟提示不得硬拦截合成');
+  const est = app.slice(app.indexOf('function updateSizeEstimate()'), app.indexOf('/* ---------------- 列表渲染'));
+  assert.ok(est.includes('bytes > WAV_LARGE_BYTES') && est.includes("'。文件较大，发微信建议改用 MP3（预计约 '"), 'WAV 超 100MB 需给出 MP3 体积建议');
+  assert.ok(app.includes("' · 文件较大，发微信建议改用 MP3'"), '结果元信息同样提示大体积 WAV');
+});
+
+test('防丢失：beforeunload 覆盖合成中/未保存结果，改名后恢复未保存态', () => {
+  assert.ok(html.includes('resultSaved') === false && app.includes('resultSaved: false'));
+  assert.ok(app.includes('function hasUnsavedWork()') && app.includes('state.busy || (!!state.mergedBlob && !state.resultSaved)'));
+  assert.ok(app.includes("window.addEventListener('beforeunload', onBeforeUnload)"));
+  const bu = app.slice(app.indexOf('function onBeforeUnload('), app.indexOf('/* ---------------- 「↓ 跳至底部」'));
+  assert.ok(bu.includes('e.preventDefault();') && bu.includes("e.returnValue = '';"));
+  ['downloadToDevice', 'shareOrDownload', 'uploadForDownload'].forEach((fn) => {
+    const seg = app.slice(app.indexOf('function ' + fn + '('), app.indexOf('function ' + fn + '(') + 7000);
+    assert.ok(seg.includes('resultSaved = true'), fn + ' 成功导出后需标记已保存');
+  });
+  assert.ok(app.includes("$('resultName').addEventListener('input', function () {") && app.includes('if (state.mergedBlob) state.resultSaved = false;'));
+  const hide = app.slice(app.indexOf('function hideResult()'), app.indexOf('function announceResultCleared()'));
+  assert.ok(hide.includes('state.resultSaved = false;'));
+});
+
+test('结果丢弃提示：列表改动清除结果时底栏明确告知', () => {
+  assert.ok(app.includes('function announceResultCleared()'));
+  assert.ok(app.includes("var RESULT_CLEARED_MSG = '列表已改动，上次合成结果已清除，请重新合成';"));
+  assert.ok(app.includes('flashCoach(RESULT_CLEARED_MSG, true)'));
+  const rl = app.slice(app.indexOf('function renderList(keepResult)'), app.indexOf('function segMetaText('));
+  assert.ok(rl.includes("var hadResult = !keepResult && !!state.mergedBlob && !$('resultBox').hidden;"));
+  assert.ok((rl.match(/announceResultCleared\(\);/g) || []).length >= 2, '空列表与正常列表分支都需提示');
+  assert.ok(rl.includes('Date.now() < resultClearedUntil') && rl.includes('flashCoach(RESULT_CLEARED_MSG, true)'),
+    '异步解码重绘需保住结果清除提示');
+});
+
+test('删除撤销：底栏撤销按钮、5 秒窗口、恢复原索引，解码中片段不入撤销', () => {
+  assert.match(html, /<div class="action-meta">[\s\S]*?<button class="action-undo" id="btnUndoDelete" type="button" aria-label="撤销删除" hidden>撤销<\/button>/);
+  assert.ok(css.includes('.action-undo') && css.includes('html.has-undo .wrap') && css.includes('html.has-undo { scroll-padding-bottom'));
+  assert.match(css, /\.action-undo\s*\{[^}]*min-height:\s*44px/s);
+  assert.match(css, /@media \(min-width:\s*560px\)[\s\S]*?\.action-undo\s*\{[^}]*min-height:\s*36px/);
+  assert.ok(app.includes('var undoDelete = null;') && app.includes('var UNDO_TIMEOUT = 5000;'));
+  const rm = app.slice(app.indexOf('function removeSegment(id)'), app.indexOf('/* ---------------- 删除撤销'));
+  assert.ok(rm.includes('var canUndo = !seg.decoding;') && rm.includes('undoDelete = { seg: seg, index: idx, timer: 0 };'), '需保存原索引且排除解码中片段');
+  const undo = app.slice(app.indexOf('function undoDeleteSegment()'), app.indexOf('function removeFailedSegments()'));
+  assert.ok(undo.includes('item.seg.removed = false;') && undo.includes('state.segments.splice(idx, 0, item.seg);'));
+  assert.ok(app.includes("$('btnUndoDelete').addEventListener('click', undoDeleteSegment)"));
+  assert.ok((app.match(/clearUndoDelete\(\);/g) || []).length >= 8, '重复/补够/排序/复制/清空/拖拽/合成/导入后应清理旧撤销');
+  const emptyBar = app.slice(app.indexOf('function updateActionBar()'), app.indexOf('function updateStepStates()'));
+  assert.ok(emptyBar.includes('if (!undoDelete)') && emptyBar.includes('0 段 · 列表为空'), '删除最后一段时保留撤销条');
+});
+
+test('批量清理失败片段：列表标题栏内危险色文字按钮', () => {
+  assert.ok(html.includes('id="btnRemoveFailed"') && html.indexOf('id="btnRemoveFailed"') > html.indexOf('id="listHead"') && html.indexOf('id="btnRemoveFailed"') < html.indexOf('id="segmentList"'));
+  assert.match(html, /<button class="clean-failed" id="btnRemoveFailed" type="button" hidden><\/button>/);
+  assert.ok(css.includes('.clean-failed') && css.includes('color: var(--danger-ink)'));
+  assert.match(css, /\.clean-failed\s*\{[^}]*min-height:\s*44px/s);
+  assert.ok(app.includes("cleanFailedBtn.textContent = failedCount > 0 ? '移除 ' + failedCount + ' 个无法读取的片段' : '';"));
+  const fn = app.slice(app.indexOf('function removeFailedSegments()'), app.indexOf('/* ---------------- 片段试听'));
+  assert.ok(fn.includes("return !s.failed;") && fn.includes('decodeQueue = decodeQueue.filter') && fn.includes('renderList();'));
+  assert.ok(app.includes("$('btnRemoveFailed').addEventListener('click', removeFailedSegments)"));
+});
+
+test('记住输出偏好：首次默认 WAV，显式修改后沿用并校验脏值', () => {
+  ['aml-format', 'aml-bitrate', 'aml-gap', 'aml-normalize'].forEach((k) => assert.ok(app.includes("'" + k + "'"), '缺少偏好键 ' + k));
+  assert.ok(app.includes('function loadOutputPrefs()') && app.includes('function canEncodeFormat(fmt)'));
+  assert.ok(app.includes('if (BITRATES.indexOf(br) < 0) br = 128;') && app.includes('if (!canEncodeFormat(fmt)) fmt = \'wav\';'));
+  assert.ok(!app.includes("      setFormat('wav');\n      syncThemeButtons"), '启动改为读取偏好（无存储时仍回落 WAV）');
+  assert.ok(app.includes('loadOutputPrefs(); // 首次默认 WAV'));
+  const setFmt = app.slice(app.indexOf('function setFormat(fmt, persist)'), app.indexOf('function mergeTargetChannels()'));
+  assert.ok(setFmt.includes("if (persist) writePref(PREF_KEYS.format, fmt);"));
+  assert.ok(app.includes("setFormat(btn.dataset.fmt, true)"));
+  assert.ok(app.includes("writePref(PREF_KEYS.bitrate, String(state.bitrate))") && app.includes("writePref(PREF_KEYS.gap, gap.toFixed(1))") && app.includes("writePref(PREF_KEYS.normalize, this.checked ? '1' : '0')"));
+  assert.ok(app.includes("$('normalizeChk').checked = readPref(PREF_KEYS.normalize) !== '0';"));
+});
+
 console.log('[ui/build] 全部通过：' + passed + ' 项检查');
